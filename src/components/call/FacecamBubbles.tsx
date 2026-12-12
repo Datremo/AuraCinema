@@ -1,0 +1,127 @@
+import { Minimize2, PanelRight, Users, Video } from 'lucide-react'
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRoomContext } from '../../hooks/useRoomContext'
+import { useOrderedParticipants } from '../../hooks/useOrderedParticipants'
+import { TileActions } from './ParticipantPanel'
+import VideoTile from './VideoTile'
+
+type Corner = 'tl' | 'tr' | 'bl' | 'br'
+
+const cornerClass: Record<Corner, string> = {
+  tl: 'top-4 left-3',
+  tr: 'top-4 right-3',
+  bl: 'bottom-24 left-3',
+  br: 'bottom-24 right-3',
+}
+
+/**
+ * Floating PiP facecams for Cinema / fullscreen / mobile. The stack is draggable
+ * and snaps to the nearest corner; one tap minimizes it so subtitles stay clear.
+ */
+export default function FacecamBubbles({ compact, startMinimized = false, onOpenPanel }: { compact: boolean; startMinimized?: boolean; onOpenPanel?: () => void }) {
+  const participants = useOrderedParticipants()
+  const { speaking } = useRoomContext()
+  const [corner, setCorner] = useState<Corner>('tr')
+  const [minimized, setMinimized] = useState(startMinimized)
+  const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null)
+  const start = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    start.current = { x: e.clientX, y: e.clientY, moved: false }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  const onPointerMove = (e: ReactPointerEvent) => {
+    const s = start.current
+    if (!s) return
+    const dx = e.clientX - s.x
+    const dy = e.clientY - s.y
+    if (!s.moved && Math.hypot(dx, dy) < 6) return
+    s.moved = true
+    setDrag({ dx, dy })
+  }
+  const onPointerUp = (e: ReactPointerEvent) => {
+    const s = start.current
+    start.current = null
+    if (!s?.moved) return
+    const box = boxRef.current
+    const parent = box?.offsetParent as HTMLElement | null
+    setDrag(null)
+    if (!box || !parent) return
+    const b = box.getBoundingClientRect()
+    const p = parent.getBoundingClientRect()
+    const cx = b.left + b.width / 2 - p.left
+    const cy = b.top + b.height / 2 - p.top
+    setCorner(`${cy < p.height / 2 ? 't' : 'b'}${cx < p.width / 2 ? 'l' : 'r'}` as Corner)
+    e.preventDefault()
+  }
+
+  const size = compact ? 'h-20 w-20 rounded-full' : 'h-24 w-32 rounded-2xl'
+
+  return (
+    <div
+      ref={boxRef}
+      className={`absolute z-30 touch-none select-none ${cornerClass[corner]} ${drag ? '' : 'transition-[top,left,right,bottom] duration-300'}`}
+      style={drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        start.current = null
+        setDrag(null)
+      }}
+    >
+      {minimized ? (
+        <button
+          className="glass flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-200 shadow-xl"
+          onClick={() => setMinimized(false)}
+          title="Show cameras"
+          aria-label={`Show cameras (${participants.length} in the theatre)`}
+        >
+          <Video className="h-3.5 w-3.5 text-cyan-300" />
+          <Users className="h-3.5 w-3.5" /> {participants.length}
+        </button>
+      ) : (
+        <div className={`flex gap-2 ${corner[0] === 'b' ? 'flex-col-reverse' : 'flex-col'} cursor-grab active:cursor-grabbing`}>
+          <div className={`flex gap-1.5 ${corner[1] === 'l' ? 'self-start' : 'self-end'}`}>
+            {onOpenPanel && (
+              <button
+                className="glass flex h-7 w-7 items-center justify-center rounded-full text-slate-300 hover:text-white"
+                onClick={onOpenPanel}
+                title="Dock cameras in the side panel"
+                aria-label="Dock cameras in the side panel"
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              className="glass flex h-7 w-7 items-center justify-center rounded-full text-slate-300 hover:text-white"
+              onClick={() => setMinimized(true)}
+              title="Minimize cameras"
+              aria-label="Minimize cameras"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {participants.map((p) => (
+            <VideoTile
+              key={p.id}
+              stream={p.stream}
+              version={p.version}
+              name={p.name}
+              isLocal={p.isLocal}
+              camOn={p.camOn}
+              micMuted={p.micMuted}
+              speaking={speaking.has(p.isLocal ? 'self' : p.id)}
+              compact={compact}
+              reconnecting={p.reconnecting}
+              actions={compact ? undefined : <TileActions id={p.id} name={p.name} />}
+              className={`${size} border border-gold/25 shadow-xl shadow-black/50`}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

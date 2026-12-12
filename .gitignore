@@ -1,0 +1,13 @@
+node_modules
+dist
+*.local
+.vercel
+*.tsbuildinfo
+
+# Claude Code / AI assistant files (local only)
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+**/CLAUDE.local.md
+.mcp.json
+.claudeignore

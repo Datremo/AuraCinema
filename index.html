@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#07050A" />
+    <!-- Opening-curtain artwork: fetched in parallel with the app so the intro starts instantly. -->
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/curtain-left.webp" media="(min-aspect-ratio: 1/1)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/curtain-right.webp" media="(min-aspect-ratio: 1/1)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/frame.webp" media="(min-aspect-ratio: 1/1)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/curtain-left-m.webp" media="(max-aspect-ratio: 1/1)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/curtain-right-m.webp" media="(max-aspect-ratio: 1/1)" />
+    <link rel="preload" as="image" type="image/webp" href="/assets/auracinema/intro/frame-m.webp" media="(max-aspect-ratio: 1/1)" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Your private cinema, anytime, together. Watch, listen and talk in real time — peer-to-peer, invite-only, no accounts." />
+    <title>AuraCinema</title>
+  </head>
+  <body style="background:#07050a">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
