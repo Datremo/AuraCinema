@@ -110,10 +110,18 @@ export type ChatFileMeta = {
 export const CHAT_FILE_LIMITS = { subtitle: 2 * 1024 * 1024, image: 5 * 1024 * 1024 } as const
 
 /** Room-level control (3-tier exit). */
-export type RoomControlPayload = {
-  type: 'end-room'
-  actorName: string
-}
+export type RoomControlPayload =
+  | { type: 'end-room'; actorName: string }
+  /** Leaving on purpose (not a dropped link): the others stop trying to recover it. */
+  | { type: 'bye'; actorName: string }
+  /** This device went to / came back from the background (phones pause hidden pages). */
+  | { type: 'bg'; actorName: string; hidden: boolean }
+  /** Viewer → host: "please start a live Direct Stream for me". */
+  | { type: 'stream-request'; actorName: string }
+  /** Viewer → host: "your live stream reaches me without picture/sound — send it again". */
+  | { type: 'stream-resend'; actorName: string }
+  /** "Remove from theatre": clear the shared screen for everyone. */
+  | { type: 'clear-stage'; actorName: string }
 
 /** Action namespaces (Trystero limit: 1–32 bytes each). */
 export const ACTIONS = {
@@ -142,6 +150,8 @@ export type BufferedOffer = {
   /** seconds; 0 when unknown */
   duration: number
   revoked: boolean
+  /** Ordinary browsers can play these bytes as they arrive (MP4/WebM with web codecs). */
+  playable?: boolean
 }
 
 /** Viewer → host: "send me `n` bytes of stream `s` from offset `o`". */

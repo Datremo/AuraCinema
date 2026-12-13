@@ -1,5 +1,6 @@
-import { Bookmark, BookmarkCheck, CheckCircle2, FileVideo, Link2, Music2, Subtitles, Timer, TriangleAlert, X } from 'lucide-react'
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { Bookmark, BookmarkCheck, CheckCircle2, FileVideo, Link2, MonitorX, Music2, Subtitles, Timer, TriangleAlert, X } from 'lucide-react'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { haptic } from '../../lib/cinema/haptics'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { bucketFiles, detectSource } from '../../lib/media/sourceDetect'
 import { formatTime } from '../../lib/util'
@@ -111,10 +112,11 @@ const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(
             <span className="hidden lg:inline">Bookmark</span>
           </button>
           {source && (
-            <button className="btn-ghost px-2.5 py-2 text-slate-400" onClick={() => ctl.clearSource()} title="Close media (for me)">
+            <button className="btn-ghost px-2.5 py-2 text-slate-400" onClick={() => ctl.clearSource()} title="Close media (only for me)" aria-label="Close media for me">
               <X className="h-4 w-4" />
             </button>
           )}
+          {source && <RemoveFromTheatre />}
         </div>
       </div>
 
@@ -226,4 +228,36 @@ function FileMatchBadge() {
       </span>
     )
   return <span className="pill text-slate-400">{status.text}</span>
+}
+
+/** Clears the shared screen for everyone (two taps, so it never happens by accident). */
+export function RemoveFromTheatre({ wide = false }: { wide?: boolean }) {
+  const { ctl, toast } = useRoomContext()
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!armed) return
+    const t = setTimeout(() => setArmed(false), 4000)
+    return () => clearTimeout(t)
+  }, [armed])
+  return (
+    <button
+      className={`btn-ghost px-2.5 py-2 ${wide ? 'w-full' : ''} ${armed ? 'border-rose-400/50 bg-rose-500/20 text-rose-100' : 'text-rose-200/80'}`}
+      onClick={() => {
+        if (!armed) {
+          setArmed(true)
+          haptic('warn')
+          return
+        }
+        setArmed(false)
+        haptic('success')
+        ctl.removeFromTheatre()
+        toast('Removed from the theatre for everyone')
+      }}
+      title="Remove what's playing from the screen for everyone"
+      aria-label={armed ? 'Tap again to remove it for everyone' : 'Remove from theatre for everyone'}
+    >
+      <MonitorX className="h-4 w-4" />
+      <span className={wide ? 'inline' : 'hidden lg:inline'}>{armed ? 'Tap again — remove for everyone' : 'Remove from theatre'}</span>
+    </button>
+  )
 }

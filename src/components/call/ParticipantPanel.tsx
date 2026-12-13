@@ -1,4 +1,6 @@
-import { Maximize2, Pin, PinOff } from 'lucide-react'
+import { ChevronDown, ChevronUp, Maximize2, Pin, PinOff, Video } from 'lucide-react'
+import { useState } from 'react'
+import { loadStripCollapsed, saveStripCollapsed } from '../../lib/cinema/camsPref'
 import { useOrderedParticipants } from '../../hooks/useOrderedParticipants'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import VideoTile from './VideoTile'
@@ -76,5 +78,44 @@ export default function ParticipantGrid({ layout }: GridProps) {
         )
       })}
     </ul>
+  )
+}
+
+/** Phone: the camera strip under the screen, which folds into a one-line bar. */
+export function CollapsibleStrip() {
+  const participants = useOrderedParticipants()
+  const { speaking } = useRoomContext()
+  const [collapsed, setCollapsed] = useState(loadStripCollapsed)
+  const toggle = () => {
+    setCollapsed((v) => {
+      saveStripCollapsed(!v)
+      return !v
+    })
+  }
+  const talking = participants.filter((p) => speaking.has(p.isLocal ? 'self' : p.id)).map((p) => (p.isLocal ? 'You' : p.name))
+  return (
+    <div>
+      <button
+        className="press mx-3 mb-1 flex w-[calc(100%-1.5rem)] items-center gap-2 rounded-full px-3 py-1.5 text-left text-[11px] text-cream/70 hover:bg-white/5"
+        onClick={toggle}
+        aria-expanded={!collapsed}
+        data-haptic="tap"
+      >
+        <Video className="h-3.5 w-3.5 text-gold/80" />
+        <span className="min-w-0 flex-1 truncate">
+          Video call · {participants.length}
+          {collapsed && talking.length ? <span className="text-gold-bright"> · {talking.join(', ')} talking</span> : null}
+        </span>
+        <span className="flex items-center gap-1">
+          {collapsed ? 'Show' : 'Hide'}
+          {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+        </span>
+      </button>
+      <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
+        <div className="min-h-0 overflow-hidden">
+          <ParticipantGrid layout="row" />
+        </div>
+      </div>
+    </div>
   )
 }

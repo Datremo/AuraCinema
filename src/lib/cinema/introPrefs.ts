@@ -7,13 +7,6 @@ export type IntroMode = 'full' | 'short' | 'none'
 const SEEN = 'auracinema:intro:seen'
 const SKIP = 'auracinema:intro:skip'
 
-const read = (k: string) => {
-  try {
-    return localStorage.getItem(k)
-  } catch {
-    return null
-  }
-}
 const write = (k: string, v: string | null) => {
   try {
     if (v == null) localStorage.removeItem(k)
@@ -33,35 +26,29 @@ export const isLowPowerDevice = () => {
 }
 
 /**
- * First visit: the full ~6 s opening. Returning visits, invite links and low-power phones:
- * a short curtain pull. "Skip intro" is remembered. Reduced motion: a plain fade.
+ * Every fresh open of the site plays the curtain opening (Skip ends it for this time
+ * only). Invite links and low-power phones get the short curtain pull, so the ticket
+ * appears quickly. Reduced motion: no animated intro.
  */
 export const pickIntroMode = (opts: { hasInvite: boolean }): IntroMode => {
-  if (read(SKIP) === '1') return 'none'
   if (prefersReducedMotion()) return 'none'
-  if (opts.hasInvite || read(SEEN) === '1' || isLowPowerDevice()) return 'short'
+  if (opts.hasInvite || isLowPowerDevice()) return 'short'
   return 'full'
 }
 
-const VISIT = 'auracinema:intro:visit'
+/** Per page load: coming back from a room (same page) doesn't replay it; reopening the site does. */
+let playedThisLoad = false
 
-/** The opening plays once per visit (tab session) — not again when you come back from a room. */
-export const introPlayedThisVisit = () => {
-  try {
-    return sessionStorage.getItem(VISIT) === '1'
-  } catch {
-    return false
-  }
-}
+export const introPlayedThisVisit = () => playedThisLoad
 
 export const markIntroSeen = () => {
+  playedThisLoad = true
   write(SEEN, '1')
-  try {
-    sessionStorage.setItem(VISIT, '1')
-  } catch {
-    /* ignore */
-  }
 }
-export const rememberSkip = () => write(SKIP, '1')
+/** Old builds remembered "Skip" forever; the intro now always plays on a fresh open. */
+export const rememberSkip = () => {
+  playedThisLoad = true
+}
+write(SKIP, null)
 /** "Replay intro" also forgets an earlier skip. */
 export const forgetSkip = () => write(SKIP, null)

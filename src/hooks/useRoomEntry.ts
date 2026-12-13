@@ -3,6 +3,7 @@ import { captureLocalMedia, getAudioTrack, getVideoTrack, stopStream } from '../
 import type { RoomCredentials } from '../lib/p2p/invite'
 import type { PendingResume } from '../lib/p2p/room'
 import { loadDisplayName, saveDisplayName } from '../lib/storage/prefs'
+import { isPhoneLike } from '../lib/call/cinemaAudio'
 
 export type StartRoomRequest = {
   creds: RoomCredentials
@@ -23,7 +24,9 @@ export type StartRoomRequest = {
 export function useRoomEntry(onStart: (req: StartRoomRequest) => void) {
   const [name, setName] = useState(loadDisplayName)
   const [camOn, setCamOn] = useState(true)
-  const [micOn, setMicOn] = useState(true)
+  // Phones start muted: an open mic switches them to call audio (earpiece, low quality).
+  // One tap unmutes; Cinema Sound releases the mic again whenever you mute.
+  const [micOn, setMicOn] = useState(() => !isPhoneLike())
   const [preview, setPreview] = useState<MediaStream | null>(null)
   const [previewVersion, setPreviewVersion] = useState(0)
   const [busy, setBusy] = useState(false)

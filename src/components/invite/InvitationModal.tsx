@@ -156,6 +156,7 @@ export default function InvitationModal({ invite, fullNotice, entry, desktop, on
       onClick={join}
       disabled={entry.busy}
       aria-describedby="invite-join-status"
+      data-haptic="success"
     >
       {entry.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5 fill-current" />}
       {entry.busy ? 'Connecting…' : 'Join Theatre'}

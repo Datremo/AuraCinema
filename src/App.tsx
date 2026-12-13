@@ -7,11 +7,32 @@ import { parseHash, setHashCredentials, type RoomCredentials } from './lib/p2p/i
 import { ROOM_FULL_NOTICE, type RoomInit } from './lib/p2p/room'
 import { prefetchMeteredIce } from './lib/storage/networkSettings'
 import { getDeviceId } from './lib/storage/prefs'
+import { forgetSeat, recallSeat } from './lib/p2p/seat'
 
 type Phase = { name: 'lobby'; invite: RoomCredentials | null; notice: string | null } | { name: 'room'; init: RoomInit }
 
 export default function App() {
-  const [phase, setPhase] = useState<Phase>(() => ({ name: 'lobby', invite: parseHash(window.location.hash), notice: null }))
+  const [phase, setPhase] = useState<Phase>(() => {
+    const invite = parseHash(window.location.hash)
+    // Refreshed (or crashed) mid-movie: straight back to the same seat.
+    const seat = invite ? recallSeat(invite.roomId) : null
+    if (invite && seat)
+      return {
+        name: 'room',
+        init: {
+          creds: invite,
+          displayName: seat.name,
+          deviceId: getDeviceId(),
+          stream: new MediaStream(),
+          micMuted: true,
+          camEnabled: false,
+          videoError: null,
+          audioError: null,
+          rejoined: true,
+        },
+      }
+    return { name: 'lobby', invite, notice: null }
+  })
 
   // Warm-ups that make joining feel instant: the Buffered P2P range server (Service
   // Worker) and the user's Metered TURN credentials, if they set them up.
@@ -46,6 +67,7 @@ export default function App() {
   }, [])
 
   const exit = useCallback((notice: string | null) => {
+    forgetSeat()
     setPhase((p) => {
       // A full theatre keeps the invitation open, so the guest can try again later.
       const retry = notice === ROOM_FULL_NOTICE && p.name === 'room' ? p.init.creds : null

@@ -107,13 +107,15 @@ export type PathStats = {
   remoteType: CandidateType | null
   rttMs: number | null
   protocol: string | null
+  /** The live path runs over IPv6 (no NAT in the way). */
+  ipv6: boolean | null
 }
 
 type StatsRecord = Record<string, unknown> & { id: string; type: string }
 
 /** Reads the selected candidate pair and classifies the active path. */
 export const readPathStats = async (pc: RTCPeerConnection): Promise<PathStats> => {
-  const empty: PathStats = { path: 'pending', localType: null, remoteType: null, rttMs: null, protocol: null }
+  const empty: PathStats = { path: 'pending', localType: null, remoteType: null, rttMs: null, protocol: null, ipv6: null }
   let report: RTCStatsReport
   try {
     report = await pc.getStats()
@@ -156,5 +158,9 @@ export const readPathStats = async (pc: RTCPeerConnection): Promise<PathStats> =
     remoteType,
     rttMs: rtt,
     protocol: typeof local?.protocol === 'string' ? local.protocol : null,
+    ipv6: (() => {
+      const addr = [remote?.address, remote?.ip, local?.address, local?.ip].find((a) => typeof a === 'string' && !a.endsWith('.local'))
+      return typeof addr === 'string' ? addr.includes(':') : null
+    })(),
   }
 }

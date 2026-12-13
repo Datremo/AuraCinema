@@ -16,7 +16,7 @@ import {
   type IceTestResult,
 } from '../../lib/storage/networkSettings'
 
-type Props = { onClose: () => void; inRoom?: boolean }
+type Props = { onClose: () => void; inRoom?: boolean; /** Opened from a failed connection: show the relay setup straight away. */ focusRelay?: boolean }
 
 const urlsOf = (e: IceEntry) => (Array.isArray(e.urls) ? e.urls : [e.urls])
 
@@ -24,8 +24,8 @@ const urlsOf = (e: IceEntry) => (Array.isArray(e.urls) ? e.urls : [e.urls])
  * Settings → Advanced Network / Custom TURN. Everything is saved to this
  * browser's localStorage only — there is no backend to send it to.
  */
-export default function NetworkSettingsModal({ onClose, inRoom }: Props) {
-  const [open, setOpen] = useState(() => loadCustomIce().length > 0 || !!loadMetered())
+export default function NetworkSettingsModal({ onClose, inRoom, focusRelay }: Props) {
+  const [open, setOpen] = useState(() => !!focusRelay || loadCustomIce().length > 0 || !!loadMetered())
   const [servers, setServers] = useState<IceEntry[]>(() => loadCustomIce())
   const [mode, setMode] = useState<'metered' | 'form' | 'json'>('metered')
   const [metered, setMetered] = useState(() => loadMetered())
@@ -227,9 +227,20 @@ export default function NetworkSettingsModal({ onClose, inRoom }: Props) {
                   }}
                 >
                   <p className="text-xs leading-relaxed text-slate-400">
-                    <span className="text-slate-200">Metered Free TURN · 20 GB/month · no card.</span> Sign up at metered.ca, create a TURN app,
-                    then paste its domain and API key. Fresh credentials are fetched from Metered each time you join a room.
+                    <span className="text-slate-200">Metered Free TURN · 20 GB/month · no card.</span> Fresh credentials are fetched from Metered each
+                    time you join a room. Only one device in a pair needs a relay.
                   </p>
+                  <ol className="list-decimal space-y-0.5 pl-5 text-xs leading-relaxed text-slate-400">
+                    <li>
+                      Sign up free at{' '}
+                      <a className="text-cyan-300 underline" href="https://www.metered.ca/stun-turn" target="_blank" rel="noopener noreferrer">
+                        metered.ca/stun-turn
+                      </a>{' '}
+                      and create a TURN app.
+                    </li>
+                    <li>Copy its domain (e.g. yourapp.metered.live) and its API key.</li>
+                    <li>Paste both below and press Save — it’s tested straight away.</li>
+                  </ol>
                   {metered && (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-3 py-2 text-xs">
                       <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />

@@ -21,10 +21,13 @@
   --animate-float-up: float-up 3.4s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
   --animate-pop: pop 0.9s ease-out;
   --animate-spin-slow: spin 14s linear infinite;
-  --animate-fade-in: fade-in 0.25s ease-out;
-  --animate-slide-in: slide-in 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
-  --animate-sheet-up: sheet-up 0.32s cubic-bezier(0.22, 0.61, 0.36, 1);
-  --animate-slide-left: slide-left 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* Motion: one family of curves — quick to start, long soft settle (iOS-sheet feel). */
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-fade-in: fade-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-in: slide-in 0.38s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-sheet-up: sheet-up 0.44s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-slide-left: slide-left 0.38s cubic-bezier(0.32, 0.72, 0, 1) both;
 
   @keyframes float-up {
     0% { transform: translate(0, 0) scale(0.6); opacity: 0; }
@@ -38,8 +41,8 @@
     100% { transform: scale(0.85); opacity: 0.15; }
   }
   @keyframes fade-in {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
   }
   @keyframes sheet-up {
     from { transform: translateY(100%); }
@@ -78,8 +81,21 @@
   @apply border border-white/10 bg-panel/70 backdrop-blur-xl;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition
-    active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition duration-200
+    active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40;
+  transition-timing-function: var(--ease-out-soft);
+  touch-action: manipulation;
+}
+/* Tactile press for any custom control (cards, tabs, pills). */
+@utility press {
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: 200ms;
+  transition-timing-function: var(--ease-out-soft);
+  touch-action: manipulation;
+  &:active:not(:disabled) {
+    transform: scale(0.965);
+    transition-duration: 90ms;
+  }
 }
 @utility btn-primary {
   @apply btn bg-gradient-to-r from-cyan-400 to-indigo-500 text-slate-950 shadow-[0_0_30px_-6px] shadow-cyan-400/60 hover:brightness-110;
@@ -88,8 +104,10 @@
   @apply btn border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10;
 }
 @utility icon-btn {
-  @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-200 transition
-    hover:bg-white/10 active:scale-95 disabled:opacity-40;
+  @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-200 transition duration-200
+    hover:bg-white/10 active:scale-90 disabled:opacity-40;
+  transition-timing-function: var(--ease-out-soft);
+  touch-action: manipulation;
 }
 @utility icon-btn-off {
   @apply border-rose-400/30 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25;
@@ -375,4 +393,21 @@ html.cool .room-scene { transition: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ticket-join { animation: none; box-shadow: 0 0 0 1px rgb(244 210 131 / 0.6), 0 0 22px -4px rgb(244 196 110 / 0.55); }
+}
+
+/* ── Motion comfort ── smooth momentum scrolling in panels; no animation for people who
+   asked their device for less motion. */
+.overflow-y-auto,
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

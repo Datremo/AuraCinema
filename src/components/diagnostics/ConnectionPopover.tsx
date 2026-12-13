@@ -1,4 +1,5 @@
-import { Activity, AlertTriangle, Network, Radio, Route, Timer, Users, Wifi } from 'lucide-react'
+import { Activity, AlertTriangle, Globe, Network, Radio, Route, Timer, Users, Wifi } from 'lucide-react'
+import { NAT_LABEL, type NetworkProbe } from '../../lib/p2p/natProbe'
 import { useEffect, useRef, useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { PATH_LABEL, type PathKind } from '../../lib/p2p/webrtcStats'
@@ -82,6 +83,15 @@ export default function ConnectionPopover() {
               return <span className="text-slate-400">{PATH_LABEL.pending}</span>
             })()}
           </Row>
+          <Row icon={<Globe className="h-3.5 w-3.5" />} label="This device’s network">
+            {d.network ? (
+              <span className={d.network.nat === 'open' || d.network.ipv6 ? 'text-emerald-300' : d.network.nat === 'unknown' ? 'text-slate-300' : 'text-amber-200'}>
+                {d.network.nat === 'unknown' ? 'Unclear' : NAT_LABEL[d.network.nat]} · {d.network.ipv6 ? 'IPv6 ✓' : 'no IPv6'}
+              </span>
+            ) : (
+              <span className="text-slate-400">Checking…</span>
+            )}
+          </Row>
           <Row icon={<Network className="h-3.5 w-3.5" />} label="ICE servers">
             {d.customIce === 'turn' ? (
               <span className="text-emerald-300">TURN relay ready</span>
@@ -111,6 +121,7 @@ export default function ConnectionPopover() {
                       <span>
                         {p.diag.localType} ↔ {p.diag.remoteType}
                         {p.diag.protocol ? ` · ${p.diag.protocol}` : ''}
+                        {p.diag.ipv6 != null ? ` · ${p.diag.ipv6 ? 'IPv6' : 'IPv4'}` : ''}
                       </span>
                     )}
                     {p.diag.rttMs != null && <span>RTT {p.diag.rttMs}ms</span>}
@@ -121,27 +132,26 @@ export default function ConnectionPopover() {
             })}
           </div>
 
-          {d.natBlocked && (
-            <div className="mt-3 rounded-xl border border-rose-400/30 bg-rose-500/10 p-2.5 text-rose-100">
-              <p className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle className="h-3.5 w-3.5" /> Active path: {PATH_LABEL['nat-blocked']}
-              </p>
-              {d.customIce !== 'turn' && (
-                <button className="mt-1.5 text-[11px] text-rose-100 underline" onClick={openSettings}>
-                  Add your own TURN relay in Settings → Advanced Network
-                </button>
-              )}
-            </div>
-          )}
-          {d.issues.length > 0 && (
-            <ul className="mt-3 space-y-1.5">
-              {d.issues.slice(0, 4).map((i) => (
-                <li key={`${i.code}${i.peerId ?? ''}${i.at}`} className="rounded-lg bg-amber-400/10 p-2 text-[11px] leading-snug text-amber-100/90">
-                  {i.message}
-                </li>
-              ))}
-            </ul>
-          )}
+          {d.natBlocked && <NatHelp network={d.network} hasTurn={d.customIce === 'turn'} openSettings={openSettings} />}
+          {(() => {
+            // The same failure arrives once per retry — show each distinct message once.
+            const seen = new Set<string>()
+            const shown = d.issues.filter((i) => {
+              if (d.natBlocked && i.code === 'peer-connect-failed') return false
+              if (seen.has(i.message)) return false
+              seen.add(i.message)
+              return true
+            })
+            return shown.length > 0 ? (
+              <ul className="mt-3 space-y-1.5">
+                {shown.slice(0, 3).map((i) => (
+                  <li key={`${i.code}${i.peerId ?? ''}${i.at}`} className="rounded-lg bg-amber-400/10 p-2 text-[11px] leading-snug text-amber-100/90">
+                    {i.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null
+          })()}
           <p className="mt-3 text-[10px] leading-snug text-slate-500">
             Signaling is AES-GCM encrypted with your room key before reaching public Nostr relays. Media and data flow
             peer-to-peer over DTLS-SRTP. Slow mobile handshakes are never interrupted by rejoin watchdogs.
@@ -159,6 +169,46 @@ function Row({ icon, label, children }: { icon: React.ReactNode; label: string; 
         {icon} {label}
       </span>
       <span className="text-right text-slate-200">{children}</span>
+    </div>
+  )
+}
+
+/** Why the direct path failed, from this device's own network probe, and what fixes it. */
+function NatHelp({ network, hasTurn, openSettings }: { network: NetworkProbe | null; hasTurn: boolean; openSettings: () => void }) {
+  const why = !network
+    ? 'The two networks could not open a direct path to each other.'
+    : network.nat === 'udp-blocked'
+      ? 'This network blocks the UDP traffic video calls use (common on office, school and guest Wi-Fi).'
+      : network.nat === 'strict' && !network.ipv6
+        ? 'This device is behind a strict NAT with no IPv6 — typical of a laptop on a phone hotspot or mobile data behind carrier NAT. It can’t open a direct path to most Wi-Fi / office networks.'
+        : network.nat === 'strict'
+          ? 'This device is behind a strict NAT. It has IPv6, but the other side doesn’t, so the IPv4 path was the only option — and it can’t be punched through.'
+          : 'This device’s network looks fine, so the other side is probably behind a strict NAT (phone hotspot, mobile data or a locked-down office network).'
+  return (
+    <div className="mt-3 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-rose-50">
+      <p className="flex items-center gap-1.5 font-semibold">
+        <AlertTriangle className="h-3.5 w-3.5" /> Couldn’t connect directly
+      </p>
+      <p className="mt-1 text-[11px] leading-snug text-rose-100/90">
+        Encrypted invites were exchanged fine — the networks just can’t reach each other. {why}
+      </p>
+      <p className="mt-2 text-[11px] font-semibold text-rose-50">What works:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-snug text-rose-100/90">
+        <li>Join from a different network — normal Wi-Fi, or the phone itself on mobile data (phones often get IPv6, laptops on a hotspot don’t).</li>
+        {hasTurn ? (
+          <li>Your TURN relay is set up but didn’t get through — run “Test” in Settings → Advanced Network to check its credentials.</li>
+        ) : (
+          <li>
+            Add a free relay (Metered, 20 GB/month, ~2 min). <strong>Only one of the two devices needs it</strong> — set it up on whichever is easier, e.g. the
+            office PC, and every network can reach it.
+          </li>
+        )}
+      </ul>
+      {!hasTurn && (
+        <button className="mt-2.5 w-full rounded-lg bg-rose-400/20 px-3 py-1.5 text-[12px] font-semibold text-rose-50 hover:bg-rose-400/30" onClick={openSettings}>
+          Set up a free relay
+        </button>
+      )}
     </div>
   )
 }

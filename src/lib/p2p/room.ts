@@ -1,6 +1,10 @@
+import { probeNetwork, type NetworkProbe } from './natProbe'
 import { getRelaySockets, joinRoom, type MessageAction, type RequestAction, type Room, type RoomError } from 'trystero'
+import { probeRelays, refreshRelays, relaysUnhealthy, startHeartbeat, withTimeout } from './netwatch'
+import { openDownloadSink, purgeOldDownloads, purgeDownloads } from '../media/movieDownload'
 import { AppConfig } from '../../config/appConfig'
 import { AdaptiveSender, qualityLabel, type AdaptiveState, type StreamQuality } from '../media/adaptiveDirectStream'
+import { loadCinemaSound, restoreMediaRoute, saveCinemaSound } from '../call/cinemaAudio'
 import { applyFacecamProfile, applySenderBitrate, getAudioTrack, getVideoTrack, stopStream, type FacingMode } from '../call/localMedia'
 import { DirectStreamer, type AudioHealth, type CaptureTarget } from '../media/directStream'
 import { detectSource, SUBTITLE_FILE_RE } from '../media/sourceDetect'
@@ -54,6 +58,8 @@ export type PeerDiag = {
   iceState: IceState | 'unknown'
   connectMs: number | null
   protocol: string | null
+  /** Live path runs over IPv6. */
+  ipv6: boolean | null
 }
 
 export type PeerView = {
@@ -78,6 +84,8 @@ export type DiagnosticsState = {
   issues: RoomIssue[]
   /** Custom ICE servers from Settings (localStorage). */
   customIce: 'none' | 'stun' | 'turn'
+  /** This device's NAT type / IPv6, probed once per visit (null while checking). */
+  network: NetworkProbe | null
 }
 
 export type FloatingReaction = ReactionPayload & { x: number }
@@ -124,6 +132,26 @@ export type LocalMediaState = {
   audioError: string | null
 }
 
+/** How this device is linked to the others right now (drives the reconnect banner). */
+export type LinkState = 'connecting' | 'live' | 'alone' | 'reconnecting' | 'offline'
+
+/** "Download, then watch in sync": the host's movie copied to this device over P2P. */
+export type MovieDownload = {
+  streamId: string
+  title: string
+  name: string
+  size: number
+  received: number
+  /** bytes per second, smoothed */
+  bps: number
+  status: 'downloading' | 'waiting' | 'done' | 'error'
+  error?: string
+  file?: File
+}
+
+/** What a viewer without the file chose for this movie. */
+export type WatchChoice = { title: string; mode: 'stream' | 'download' | 'live' }
+
 export type PendingResume = { sourceType: MediaKind; urlOrFileName: string; title: string; timeSec: number }
 
 export type RoomSnapshot = {
@@ -151,6 +179,15 @@ export type RoomSnapshot = {
   pendingResume: PendingResume | null
   /** A friend is offering their movie as a Buffered P2P stream (we don't have the file). */
   p2pOffer: (BufferedOffer & { peerId: string }) | null
+  link: LinkState
+  /** Ids this device had before a rejoin (its own older chat messages stay "mine"). */
+  formerSelfIds: string[]
+  download: MovieDownload | null
+  watchChoice: WatchChoice | null
+  /** Host side: someone asked for a live Direct Stream. */
+  streamRequest: { name: string; at: number } | null
+  /** Host side: this device is sharing its movie file with the room. */
+  sharingFile: { title: string; size: number; playable: boolean | undefined } | null
 }
 
 export type RoomInit = {
@@ -163,6 +200,8 @@ export type RoomInit = {
   videoError: string | null
   audioError: string | null
   pendingResume?: PendingResume | null
+  /** Came straight back after a refresh (camera and mic start off). */
+  rejoined?: boolean
 }
 
 const emptyDiag = (): PeerDiag => ({
@@ -173,9 +212,35 @@ const emptyDiag = (): PeerDiag => ({
   iceState: 'unknown',
   connectMs: null,
   protocol: null,
+  ipv6: null,
 })
 
 const MAX_CHAT = 300
+
+// ── reconnect timings (ported from the Connect bridge, where they were tuned on real phones) ──
+/** Watchdog clock (worker-driven, so background tabs keep the pace). */
+const TICK_MS = 3_000
+/** Ping peers every this many ticks (9 s). */
+const KEEPALIVE_TICKS = 3
+/** Nostr relays Trystero uses at once (its default is 5). */
+const RELAY_REDUNDANCY = 6
+/** Alone: re-announce this often for the first 3 minutes (and after returning to the tab)… */
+const WAIT_FAST_MS = 12_000
+const WAIT_FAST_WINDOW_MS = 180_000
+/** …then this often while visible, and this often while hidden. */
+const WAIT_SLOW_MS = 30_000
+const WAIT_HIDDEN_MS = 60_000
+/** Lost everyone unexpectedly: rejoin quickly, backing off, for two minutes. */
+const RECOVER_GAPS_MS = [1_500, 4_000, 8_000, 15_000]
+const RECOVER_WINDOW_MS = 120_000
+/** Check the signaling sockets this often while alone. */
+const RELAY_CHECK_MS = 12_000
+/** A handshake with a live device gets this long before a rejoin may cut it. */
+const HANDSHAKE_GRACE_MS = 20_000
+/** A phone that said it went to the background is not evicted for missing pings. */
+const BACKGROUND_GRACE_MS = 15 * 60_000
+/** Parallel 256 KB requests while downloading a movie from the host. */
+const DOWNLOAD_WINDOW = 6
 /** Images allowed in chat drops (no SVG: it can carry script). */
 const IMAGE_MIME_RE = /^image\/(png|jpeg|gif|webp)$/
 
@@ -257,6 +322,7 @@ export class RoomController {
         natBlocked: false,
         issues: [],
         customIce: 'none',
+        network: null,
       },
       local: {
         stream: init.stream,
@@ -270,8 +336,15 @@ export class RoomController {
       loadedMedia: null,
       pendingResume: init.pendingResume ?? null,
       p2pOffer: null,
+      link: 'connecting',
+      formerSelfIds: [],
+      download: null,
+      watchChoice: null,
+      streamRequest: null,
+      sharingFile: null,
     }
     this.applyTrackEnabled()
+    this.releaseMicIfMuted()
 
     this.sync = new SyncEngine({
       send: (msg, target) => void this.syncAction?.send(msg, target ? { target } : undefined).catch(() => {}),
@@ -314,14 +387,74 @@ export class RoomController {
   // ───────────── join / leave ─────────────
 
   private started = false
+  private stopHeartbeat: (() => void) | null = null
+  private connectStartedAt = 0
+  private lastRejoin = 0
+  private rejoining = false
+  private hadPeers = false
+  private lastPeerSeen = 0
+  /** the last people left on purpose: nothing to recover, just wait */
+  private aloneOnPurpose = false
+  private recoverStep = 0
+  private fastUntil = 0
+  private connectRetries = 0
+  private lastRelayCheck = 0
+  private lastRelayRefresh = 0
+  private ticks = 0
+  private misses = new Map<string, number>()
+  /** last time anything arrived from a peer (a busy link answers pings late) */
+  private lastHeard = new Map<string, number>()
+  /** peerId → when it said it went to the background */
+  private backgrounded = new Map<string, number>()
+  private lastProbe = 0
 
   start() {
     if (this.started || this.disposed) return
     this.started = true
     const { roomId, passcode } = this.snap
     void computeFingerprint(roomId, passcode).then((fingerprint) => this.set({ fingerprint }))
-    const customIce = loadCustomIce()
+    // Metered free TURN (if set up in Settings): credentials join every new peer connection
+    // as soon as they arrive — the room itself never waits for them.
+    void prefetchMeteredIce().then((servers) => {
+      if (servers.length && !this.disposed) this.set({ diagnostics: { ...this.snap.diagnostics, customIce: 'turn' } })
+    })
+    // Know this network's NAT type early, so a failed connection can explain itself.
+    void probeNetwork().then((network) => {
+      if (!this.disposed) this.set({ diagnostics: { ...this.snap.diagnostics, network } })
+    })
+    void purgeOldDownloads()
 
+    this.connect()
+    this.resumeLinkBookmark()
+
+    window.addEventListener('online', this.onOnline)
+    window.addEventListener('offline', this.onOffline)
+    window.addEventListener('focus', this.onFocus)
+    window.addEventListener('pagehide', this.onPageHide)
+    window.addEventListener('pageshow', this.onPageShow)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    this.stopHeartbeat = startHeartbeat(this.tick, TICK_MS)
+
+    this.timers.push(setInterval(() => void this.pollDiagnostics(), 2000))
+    this.timers.push(setInterval(() => void this.pollLatency(), 5000))
+    this.timers.push(setInterval(() => void this.tickBroadcasts(), 3000))
+    void this.pollDiagnostics()
+  }
+
+  /** "Resume Tomorrow" for link sources reloads them right away; local files wait for a drop. */
+  private resumeLinkBookmark() {
+    const r = this.snap.pendingResume
+    if (!r) return
+    const d = detectSource(r.urlOrFileName)
+    if (r.sourceType === 'youtube' && d.kind === 'youtube') this.loadYouTube(d.videoId, d.url, d.listId)
+    else if (r.sourceType === 'direct' && d.kind === 'direct') this.loadDirect(d.url, d.title, d.isHls)
+    else if (r.sourceType === 'music' && d.kind === 'youtube') this.addYouTubeToQueue(d.url, r.title)
+  }
+
+  /** Joins (or re-joins) the Trystero room and wires every action. Local state is kept. */
+  private connect() {
+    const { roomId, passcode } = this.snap
+    const customIce = loadCustomIce()
     const room = joinRoom(
       {
         appId: AppConfig.appId,
@@ -331,26 +464,32 @@ export class RoomController {
         // and two tabs/devices on one browser profile never collide as the "same user".
         identity: 'none',
         maxUsers: AppConfig.maxUsers,
+        // candidates go out as they are found, never after a gathering wait
         trickleIce: true,
-        // 2 lean public STUN servers + any custom STUN/TURN the user saved in Settings.
-        rtcConfig: { iceServers: [...AppConfig.iceServers, ...customIce] },
+        // one more signaling relay than the default: headroom when a public relay is down
+        relayConfig: { redundancy: RELAY_REDUNDANCY },
+        // 2 lean public STUN servers + any custom STUN/TURN the user saved in Settings;
+        // a small pool starts gathering before the offer is even made.
+        rtcConfig: { iceServers: [...AppConfig.iceServers, ...customIce], iceCandidatePoolSize: 4 },
         rtcPolyfill: InstrumentedPeerConnection,
         ...(AppConfig.turnServers.length ? { turnConfig: [...AppConfig.turnServers] } : {}),
       },
       roomId,
     )
     this.room = room
-    this.joinedAt = performance.now()
+    this.connectStartedAt = Date.now()
+    if (!this.fastUntil) this.fastUntil = Date.now() + WAIT_FAST_WINDOW_MS
     this.set({
       diagnostics: { ...this.snap.diagnostics, customIce: customIce.length ? (hasTurn(customIce) ? 'turn' : 'stun') : 'none' },
     })
-    // Metered free TURN (if set up in Settings): credentials join every new peer connection
-    // as soon as they arrive — the room itself never waits for them.
-    void prefetchMeteredIce().then((servers) => {
-      if (servers.length && !this.disposed) this.set({ diagnostics: { ...this.snap.diagnostics, customIce: 'turn' } })
-    })
 
-    void room.getSelf().then((self) => this.set({ selfId: self.peerId }))
+    const oldSelf = this.snap.selfId
+    void room.getSelf().then((self) => {
+      if (this.room !== room || self.peerId === oldSelf) return
+      // A rejoin may come with a new peer id: keep leading the movie, keep old chat "mine".
+      if (oldSelf && this.snap.sync.authorityId === oldSelf) this.sync.setAuthority(self.peerId)
+      this.set({ selfId: self.peerId, formerSelfIds: oldSelf ? [...this.snap.formerSelfIds, oldSelf] : this.snap.formerSelfIds })
+    })
     void room.ready.then(
       () => this.set({ status: 'ready' }),
       () => this.set({ status: 'ready' }),
@@ -366,20 +505,31 @@ export class RoomController {
     this.chatFileAction = room.makeAction<Uint8Array>(ACTIONS.chatFile)
     this.p2pOfferAction = room.makeAction<BufferedOffer>(ACTIONS.p2pOffer)
     this.p2pChunkAction = room.makeAction<ChunkRequest, Uint8Array>(ACTIONS.p2pChunk, { kind: 'request' })
-    this.p2pOfferAction.onMessage((offer, { peerId }) => this.onP2pOffer(offer, peerId))
-    this.p2pChunkAction.onRequest((req) => this.serveP2pChunk(req))
+    this.p2pOfferAction.onMessage((offer, { peerId }) => {
+      this.heard(peerId)
+      this.onP2pOffer(offer, peerId)
+    })
+    this.p2pChunkAction.onRequest((req, ctx) => {
+      if (ctx && typeof ctx === 'object' && 'peerId' in ctx) this.heard(String((ctx as { peerId: unknown }).peerId))
+      return this.serveP2pChunk(req)
+    })
 
-    this.presenceAction.onMessage((p, { peerId }) => this.onPresence(p, peerId))
-    this.syncAction.onMessage((m, { peerId }) => this.onSync(m, peerId))
-    this.chatAction.onMessage((m) => {
+    this.presenceAction.onMessage((p, { peerId }) => {
+      this.heard(peerId)
+      this.onPresence(p, peerId)
+    })
+    this.syncAction.onMessage((m, { peerId }) => {
+      this.heard(peerId)
+      this.onSync(m, peerId)
+    })
+    this.chatAction.onMessage((m, { peerId }) => {
+      this.heard(peerId)
       this.pushChat(m)
       this.chatListeners.forEach((fn) => fn(m))
     })
     this.reactionAction.onMessage((r) => this.pushReaction(r))
     this.queueAction.onMessage((q) => this.onQueue(q))
-    this.controlAction.onMessage((c) => {
-      if (c.type === 'end-room') void this.leave(`${c.actorName} ended the room for everyone.`)
-    })
+    this.controlAction.onMessage((c, { peerId }) => this.onControl(c, peerId))
 
     room.onPeerJoin(({ peerId }) => this.onPeerJoin(peerId))
     room.onPeerLeave(({ peerId }) => this.onPeerLeave(peerId))
@@ -399,36 +549,271 @@ export class RoomController {
       },
       { replay: true },
     )
-    this.statusAction.onMessage((st, { peerId }) => this.onStreamStatus(st, peerId))
+    this.statusAction.onMessage((st, { peerId }) => {
+      this.heard(peerId)
+      this.onStreamStatus(st, peerId)
+    })
     // Refuse oversized files before a single byte is buffered.
     this.chatFileAction.onReceive((ctx) => ctx.byteLength <= CHAT_FILE_LIMITS.image)
     this.chatFileAction.onMessage((data, { metadata }) => this.onChatFile(data, metadata))
     room.onError((err) => this.onRoomError(err))
 
     this.publishLocalStream()
-    this.resumeLinkBookmark()
-
-    this.timers.push(setInterval(() => void this.pollDiagnostics(), 2000))
-    this.timers.push(setInterval(() => void this.pollLatency(), 5000))
-    this.timers.push(setInterval(() => void this.tickBroadcasts(), 3000))
-    void this.pollDiagnostics()
+    this.refreshLink()
   }
 
-  /** "Resume Tomorrow" for link sources reloads them right away; local files wait for a drop. */
-  private resumeLinkBookmark() {
-    const r = this.snap.pendingResume
-    if (!r) return
-    const d = detectSource(r.urlOrFileName)
-    if (r.sourceType === 'youtube' && d.kind === 'youtube') this.loadYouTube(d.videoId, d.url, d.listId)
-    else if (r.sourceType === 'direct' && d.kind === 'direct') this.loadDirect(d.url, d.title, d.isHls)
-    else if (r.sourceType === 'music' && d.kind === 'youtube') this.addYouTubeToQueue(d.url, r.title)
+  /**
+   * Leaves and re-joins the room with all local state kept (movie, chat, queue). After
+   * its first quick announcements Trystero only re-announces about once a minute, so a
+   * device that missed them would wait that long; a rejoin restarts them at once.
+   */
+  async rejoin() {
+    if (this.rejoining || this.disposed || !this.room) return
+    this.rejoining = true
+    this.lastRejoin = Date.now()
+    const old = this.room
+    this.room = null
+    for (const id of Object.keys(this.snap.peers)) this.onPeerLeave(id, true)
+    this.refreshLink()
+    try {
+      await withTimeout(old.leave(), 3000)
+    } catch {
+      /* gone already */
+    }
+    this.rejoining = false
+    if (this.disposed) return
+    this.connect()
+  }
+
+  /** "Reconnect now" from the banner. */
+  reconnectNow() {
+    this.recoverStep = 0
+    this.fastUntil = Date.now() + WAIT_FAST_WINDOW_MS
+    void this.rejoin()
+  }
+
+  private heard(peerId: string) {
+    this.lastHeard.set(peerId, Date.now())
+    this.misses.delete(peerId)
+  }
+
+  private refreshLink() {
+    const now = Date.now()
+    const peers = Object.keys(this.snap.peers).length
+    const link: LinkState = !navigator.onLine
+      ? 'offline'
+      : peers > 0
+        ? 'live'
+        : this.hadPeers && !this.aloneOnPurpose && now - this.lastPeerSeen < RECOVER_WINDOW_MS
+          ? 'reconnecting'
+          : this.hadPeers || now - this.connectStartedAt > 8000
+            ? 'alone'
+            : 'connecting'
+    if (link !== this.snap.link) this.set({ link })
+  }
+
+  /** A handshake with a device that answered is under way: never cut it off with a rejoin. */
+  private handshaking() {
+    const now = performance.now()
+    return getConnectionRecords().some(
+      (r) => !!r.pc.remoteDescription && (r.iceState === 'new' || r.iceState === 'checking') && now - r.createdAt < HANDSHAKE_GRACE_MS,
+    )
+  }
+
+  /** Every TICK_MS from a worker clock (keeps its pace in background tabs). */
+  private tick = () => {
+    if (this.disposed || !this.room || this.rejoining) return
+    this.ticks++
+    const now = Date.now()
+    const peers = Object.keys(this.snap.peers).length
+    if (peers > 0) {
+      this.lastPeerSeen = now
+      this.recoverStep = 0
+      if (this.ticks % KEEPALIVE_TICKS === 0) void this.keepalive()
+    } else if (navigator.onLine && !this.handshaking()) {
+      // Silently dead relay sockets never deliver the other device's join: check them.
+      if (now - this.lastRelayCheck >= RELAY_CHECK_MS) {
+        this.lastRelayCheck = now
+        void this.checkRelays()
+      }
+      const recovering = this.hadPeers && !this.aloneOnPurpose && now - this.lastPeerSeen < RECOVER_WINDOW_MS
+      const gap = recovering
+        ? RECOVER_GAPS_MS[Math.min(this.recoverStep, RECOVER_GAPS_MS.length - 1)]
+        : now < this.fastUntil
+          ? WAIT_FAST_MS
+          : document.visibilityState === 'visible'
+            ? WAIT_SLOW_MS
+            : WAIT_HIDDEN_MS
+      if (now - Math.max(this.lastPeerSeen, this.lastRejoin, this.connectStartedAt, this.lastRelayRefresh) > gap) {
+        if (recovering) this.recoverStep++
+        void this.rejoin()
+      }
+    }
+    this.refreshLink()
+  }
+
+  private async checkRelays() {
+    const health = await probeRelays()
+    if (this.disposed || Object.keys(this.snap.peers).length > 0 || !relaysUnhealthy(health)) return
+    if (refreshRelays()) this.lastRelayRefresh = Date.now()
+  }
+
+  private ping(room: Room, peerId: string, ms: number): Promise<boolean> {
+    return withTimeout(room.ping(peerId), ms).then(
+      () => true,
+      () => false,
+    )
+  }
+
+  /**
+   * Finds a friend whose link died without a goodbye (phone killed, network gone): after
+   * two missed pings (three while this tab is hidden) the stale connection is closed, so
+   * their reconnect is met as a fresh peer instead of waiting ~30 s for ICE to give up.
+   */
+  private async keepalive() {
+    const room = this.room
+    if (!room) return
+    const limit = document.visibilityState === 'hidden' ? 3 : 2
+    await Promise.all(
+      Object.keys(this.snap.peers).map(async (id) => {
+        if (Date.now() - (this.lastHeard.get(id) ?? 0) < 6000) return // traffic proves the link
+        const ok = await this.ping(room, id, 5000)
+        if (room !== this.room || !this.snap.peers[id]) return
+        if (ok) return this.heard(id)
+        if (this.isBackgrounded(id)) return // a paused phone can't answer; it isn't gone
+        const n = (this.misses.get(id) ?? 0) + 1
+        this.misses.set(id, n)
+        if (n >= limit) this.evict(id)
+      }),
+    )
+  }
+
+  private isBackgrounded(peerId: string) {
+    const at = this.backgrounded.get(peerId)
+    return at !== undefined && Date.now() - at < BACKGROUND_GRACE_MS
+  }
+
+  /** Drops a dead peer now; Trystero then accepts its next handshake at once. */
+  private evict(peerId: string) {
+    try {
+      this.room?.getPeers()[peerId]?.connection?.close()
+    } catch {
+      /* already closed */
+    }
+    this.onPeerLeave(peerId)
+  }
+
+  /** Back in the foreground: check every link now instead of waiting for ICE to time out. */
+  private async probePeers() {
+    const room = this.room
+    const now = Date.now()
+    if (this.disposed || !room || this.rejoining || !navigator.onLine || now - this.lastProbe < 1500) return
+    this.lastProbe = now
+    const ids = Object.keys(this.snap.peers)
+    if (ids.length === 0) {
+      if (now - this.lastRejoin > 3000 && !this.handshaking()) void this.rejoin()
+      return
+    }
+    const alive = await Promise.all(ids.map((id) => (now - (this.lastHeard.get(id) ?? 0) < 3000 ? true : this.ping(room, id, 2500))))
+    if (room !== this.room) return
+    const dead = ids.filter((id, i) => !alive[i] && !this.isBackgrounded(id))
+    dead.forEach((id) => this.evict(id))
+    if (dead.length && dead.length === ids.length) {
+      this.recoverStep = 0
+      void this.rejoin()
+    }
+  }
+
+  private sendControl(c: RoomControlPayload, target?: string) {
+    void this.controlAction?.send(c, target ? { target } : undefined).catch(() => {})
+  }
+
+  private onControl(c: RoomControlPayload, peerId: string) {
+    this.heard(peerId)
+    switch (c.type) {
+      case 'end-room':
+        void this.leave(`${c.actorName} ended the room for everyone.`)
+        return
+      case 'bye':
+        this.byeFrom.add(peerId)
+        return
+      case 'bg':
+        if (c.hidden) this.backgrounded.set(peerId, Date.now())
+        else this.backgrounded.delete(peerId)
+        return
+      case 'stream-request':
+        if (this.offered || this.captureTarget) this.set({ streamRequest: { name: c.actorName, at: Date.now() } })
+        return
+      case 'stream-resend':
+        this.resendBroadcastTo(peerId)
+        return
+      case 'clear-stage':
+        this.removeFromTheatreLocal(c.actorName)
+        return
+    }
+  }
+  private byeFrom = new Set<string>()
+
+  private onOnline = () => {
+    // a network flip invalidates every ICE path: start over at once
+    this.recoverStep = 0
+    this.fastUntil = Date.now() + WAIT_FAST_WINDOW_MS
+    void this.rejoin()
+  }
+  private onOffline = () => this.refreshLink()
+
+  private onVisibility = () => {
+    if (this.disposed) return
+    const hidden = document.visibilityState === 'hidden'
+    // tell the others first: a hidden phone may be paused and miss their pings
+    if (Object.keys(this.snap.peers).length) this.sendControl({ type: 'bg', actorName: this.snap.displayName, hidden })
+    if (hidden) return
+    this.fastUntil = Date.now() + WAIT_FAST_WINDOW_MS
+    void this.probePeers()
+  }
+
+  private onFocus = () => {
+    if (document.visibilityState !== 'visible') return
+    void this.probePeers()
+  }
+
+  /**
+   * Tab closed / app swiped away. Mobile browsers often skip `beforeunload`, where Trystero
+   * says goodbye, so say it here: the others drop this device at once and meet the
+   * reopened tab as a fresh peer instead of waiting for a dead link to time out.
+   */
+  private onPageHide = (e: PageTransitionEvent) => {
+    if (this.disposed || !this.room) return
+    this.sendControl({ type: 'bye', actorName: this.snap.displayName })
+    const room = this.room
+    if (e.persisted) {
+      // into the back/forward cache: leave now, rejoin on pageshow
+      this.room = null
+      for (const id of Object.keys(this.snap.peers)) this.onPeerLeave(id, true)
+    }
+    void room.leave().catch(() => undefined)
+  }
+
+  private onPageShow = (e: PageTransitionEvent) => {
+    if (e.persisted && !this.disposed && !this.room) this.connect()
   }
 
   async leave(reason: string | null = null) {
     if (this.disposed) return
+    this.sendControl({ type: 'bye', actorName: this.snap.displayName })
     this.disposed = true
     this.timers.forEach(clearInterval)
     this.timers = []
+    this.stopHeartbeat?.()
+    this.stopHeartbeat = null
+    window.removeEventListener('online', this.onOnline)
+    window.removeEventListener('offline', this.onOffline)
+    window.removeEventListener('focus', this.onFocus)
+    window.removeEventListener('pagehide', this.onPageHide)
+    window.removeEventListener('pageshow', this.onPageShow)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    this.cancelDownload(false)
+    void purgeDownloads()
     this.sync.dispose()
     this.stopBroadcastInternal('media-stream', false)
     this.stopBroadcastInternal('tab-cast', false)
@@ -458,6 +843,7 @@ export class RoomController {
       source: null,
       broadcasts: {},
       outgoing: { media: null, cast: null },
+      download: null,
     }
     this.listeners.forEach((fn) => fn())
   }
@@ -498,7 +884,15 @@ export class RoomController {
   }
 
   private onPeerJoin(peerId: string) {
+    this.hadPeers = true
+    this.aloneOnPurpose = false
+    this.connectRetries = 0
+    this.recoverStep = 0
+    this.lastPeerSeen = Date.now()
+    this.heard(peerId)
+    this.byeFrom.delete(peerId)
     this.patchPeer(peerId, {})
+    this.refreshLink()
     this.broadcastPresence(peerId)
     this.publishLocalStream(peerId)
     if (this.isAuthority()) this.sendStateTo(peerId)
@@ -511,7 +905,15 @@ export class RoomController {
     }
   }
 
-  private onPeerLeave(peerId: string) {
+  /** `ours`: we dropped the link ourselves (rejoin), so it says nothing about them leaving. */
+  private onPeerLeave(peerId: string, ours = false) {
+    if (!this.snap.peers[peerId] && !ours) return
+    this.lastPeerSeen = Date.now()
+    if (!ours && Object.keys(this.snap.peers).length === 1) this.aloneOnPurpose = this.byeFrom.has(peerId)
+    this.byeFrom.delete(peerId)
+    this.misses.delete(peerId)
+    this.lastHeard.delete(peerId)
+    this.backgrounded.delete(peerId)
     const peers = { ...this.snap.peers }
     delete peers[peerId]
     this.rtt.delete(peerId)
@@ -520,16 +922,28 @@ export class RoomController {
     this.set({ peers, broadcasts, p2pOffer: this.snap.p2pOffer?.peerId === peerId ? null : this.snap.p2pOffer })
     this.applyBroadcastStage()
     if (this.snap.sync.authorityId === peerId) this.sync.reassignAuthority(Object.keys(peers))
+    this.refreshLink()
   }
 
   // ───────────── Buffered P2P stream (zero re-encode) ─────────────
 
-  /** Host: offer a browser-playable file to friends who don't have it. Idempotent per file. */
-  offerBufferedStream(file: File, title: string, duration: number) {
-    if (this.offered?.file === file) {
-      if (duration && !this.offered.offer.duration) {
-        this.offered.offer = { ...this.offered.offer, duration }
-        void this.p2pOfferAction.send(this.offered.offer).catch(() => {})
+  /**
+   * Host: share this movie file with friends who don't have it. They can stream its
+   * original bytes (when browsers can play it) or download it and watch in perfect sync.
+   * Idempotent per file; later calls only fill in duration / playability.
+   */
+  offerBufferedStream(file: File, title: string, duration: number, playable?: boolean) {
+    const cur = this.offered
+    if (cur?.file === file) {
+      const next = {
+        ...cur.offer,
+        duration: duration && !cur.offer.duration && Number.isFinite(duration) ? duration : cur.offer.duration,
+        playable: playable ?? cur.offer.playable,
+      }
+      if (next.duration !== cur.offer.duration || next.playable !== cur.offer.playable) {
+        cur.offer = next
+        this.set({ sharingFile: { title: next.title, size: next.size, playable: next.playable } })
+        void this.p2pOfferAction?.send(next).catch(() => {})
       }
       return
     }
@@ -547,16 +961,25 @@ export class RoomController {
       mime,
       duration: Number.isFinite(duration) ? duration : 0,
       revoked: false,
+      ...(playable !== undefined ? { playable } : {}),
     }
     this.offered = { offer, file }
-    void this.p2pOfferAction.send(offer).catch(() => {})
+    this.set({ sharingFile: { title, size: file.size, playable } })
+    void this.p2pOfferAction?.send(offer).catch(() => {})
+  }
+
+  /** Engines report whether browsers can play the file as it streams in. */
+  updateOfferInfo(file: File, info: { duration?: number; playable?: boolean }) {
+    if (this.offered?.file !== file) return
+    this.offerBufferedStream(file, this.offered.offer.title, info.duration ?? 0, info.playable)
   }
 
   revokeBufferedStream() {
     if (!this.offered) return
     const offer = { ...this.offered.offer, revoked: true }
     this.offered = null
-    void this.p2pOfferAction.send(offer).catch(() => {})
+    this.set({ sharingFile: null, streamRequest: null })
+    void this.p2pOfferAction?.send(offer).catch(() => {})
   }
 
   /** Viewer: fetch one byte range of a friend's offered file. */
@@ -570,6 +993,206 @@ export class RoomController {
       return
     }
     this.set({ p2pOffer: { ...offer, peerId } })
+    // a download that waited for the host to come back resumes on its own
+    if (this.dl?.offer.streamId === offer.streamId) this.dl.wake?.()
+  }
+
+  /** Viewer: how to watch a movie we don't have (remembered for this title). */
+  setWatchChoice(choice: WatchChoice | null) {
+    this.set({ watchChoice: choice })
+  }
+
+  // ───────────── Download & Sync ─────────────
+
+  private dl: { offer: BufferedOffer; ctrl: AbortController; wake?: () => void } | null = null
+
+  /**
+   * Copies the host's movie to this device over the encrypted P2P link (6 slices in
+   * flight, written straight to on-device storage), then plays it from the local copy in
+   * perfect sync. Survives the host reconnecting: it waits and picks up where it was.
+   */
+  async downloadMovie(): Promise<string | null> {
+    const offer = this.snap.p2pOffer
+    if (!offer) return 'The movie is not being shared right now.'
+    if (this.dl?.offer.streamId === offer.streamId) return null
+    this.cancelDownload(false)
+    const ctrl = new AbortController()
+    const dl = { offer, ctrl } as NonNullable<typeof this.dl>
+    this.dl = dl
+    const base: MovieDownload = {
+      streamId: offer.streamId,
+      title: offer.title,
+      name: offer.name,
+      size: offer.size,
+      received: 0,
+      bps: 0,
+      status: 'downloading',
+    }
+    this.set({ download: base, watchChoice: { title: offer.title, mode: 'download' } })
+    const fail = (error: string) => {
+      if (this.dl !== dl) return
+      this.dl = null
+      this.set({ download: { ...(this.snap.download ?? base), status: 'error', error } })
+    }
+
+    const sink = await openDownloadSink(offer.streamId, offer.name, offer.mime, offer.size).catch((e: unknown) =>
+      e instanceof Error ? e.message : 'This device has no room for the movie.',
+    )
+    if (typeof sink === 'string') return fail(sink), sink
+    if (this.dl !== dl) return void sink.abort(), null
+
+    const chunks = Math.ceil(offer.size / P2P_CHUNK_BYTES)
+    let next = 0
+    let received = 0
+    let lastUi = 0
+    let windowBytes = 0
+    let windowAt = performance.now()
+    let bps = 0
+    const report = (force = false) => {
+      const now = performance.now()
+      if (now - windowAt > 1000) {
+        const inst = (windowBytes * 1000) / (now - windowAt)
+        bps = bps ? bps * 0.6 + inst * 0.4 : inst
+        windowBytes = 0
+        windowAt = now
+      }
+      if (!force && now - lastUi < 250) return
+      lastUi = now
+      if (this.dl === dl) this.set({ download: { ...base, received, bps, status: this.snap.p2pOffer?.streamId === offer.streamId ? 'downloading' : 'waiting' } })
+    }
+
+    /** One slice, retried across hiccups and host reconnects (up to 5 minutes without progress). */
+    const fetchSlice = async (i: number): Promise<Uint8Array> => {
+      let quietSince = Date.now()
+      for (;;) {
+        if (ctrl.signal.aborted) throw new Error('cancelled')
+        const host = this.snap.p2pOffer
+        if (host?.streamId === offer.streamId) {
+          try {
+            const data = await this.fetchP2pChunk(host.peerId, offer.streamId, i * P2P_CHUNK_BYTES, P2P_CHUNK_BYTES, ctrl.signal)
+            this.heard(host.peerId)
+            return data
+          } catch {
+            if (ctrl.signal.aborted) throw new Error('cancelled')
+          }
+        } else quietSince = Math.min(quietSince, Date.now())
+        if (Date.now() - quietSince > 5 * 60_000) throw new Error('The host has been away for 5 minutes.')
+        report(true)
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 1500)
+          dl.wake = () => {
+            clearTimeout(t)
+            resolve()
+          }
+        })
+      }
+    }
+
+    const worker = async () => {
+      while (!ctrl.signal.aborted) {
+        const i = next++
+        if (i >= chunks) return
+        const data = await fetchSlice(i)
+        await sink.write(i * P2P_CHUNK_BYTES, data)
+        received += data.byteLength
+        windowBytes += data.byteLength
+        report()
+      }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(DOWNLOAD_WINDOW, chunks) }, worker))
+      if (ctrl.signal.aborted || this.dl !== dl) {
+        await sink.abort()
+        return null
+      }
+      const file = await sink.close()
+      if (file.size !== offer.size) {
+        fail('The download came out incomplete — please try again.')
+        return 'incomplete'
+      }
+      this.dl = null
+      this.set({ download: { ...base, received: offer.size, bps, status: 'done', file } })
+      // Play our own copy, in perfect sync with everyone.
+      const src = this.snap.source
+      if (src?.kind === 'local-video' && !src.file && normalizeTitle(src.title) === normalizeTitle(offer.title)) this.loadLocalVideo(file)
+      return null
+    } catch (e) {
+      await sink.abort()
+      if (ctrl.signal.aborted) return null
+      const msg = e instanceof Error ? e.message : 'The download stopped.'
+      fail(msg)
+      return msg
+    }
+  }
+
+  /** Stops the movie download (and forgets it unless `keep`). */
+  cancelDownload(clear = true) {
+    const dl = this.dl
+    this.dl = null
+    dl?.ctrl.abort()
+    dl?.wake?.()
+    if (clear && this.snap.download?.status !== 'done') this.set({ download: null })
+  }
+
+  /** Plays a finished download (e.g. after switching away and back). */
+  playDownloaded() {
+    const f = this.snap.download?.file
+    if (f) this.loadLocalVideo(f)
+  }
+
+  /** Viewer → host: ask for a live Direct Stream (for files that can't stream as-is). */
+  requestLiveStream(peerId: string) {
+    this.sendControl({ type: 'stream-request', actorName: this.snap.displayName }, peerId)
+  }
+
+  dismissStreamRequest() {
+    this.set({ streamRequest: null })
+  }
+
+  /** Viewer: the live stream arrived empty — ask the host to send it again. */
+  requestStreamResend(peerId: string) {
+    this.sendControl({ type: 'stream-resend', actorName: this.snap.displayName }, peerId)
+  }
+
+  /** Host: re-sends our live stream to one viewer whose copy came through empty. */
+  private resendBroadcastTo(peerId: string) {
+    const room = this.room
+    for (const out of [this.snap.outgoing.media, this.snap.outgoing.cast]) {
+      if (!out || !room) continue
+      try {
+        room.removeStream(out.stream, { target: peerId })
+      } catch {
+        /* not sent yet */
+      }
+      setTimeout(() => {
+        if (this.room !== room) return
+        void room.addStream(out.stream, { target: peerId, metadata: this.broadcastMetadata(out) }).catch(() => {})
+        void this.sendStreamStatus(out.kind, peerId)
+      }, 400)
+    }
+  }
+
+  /** "Remove from theatre": clears the shared screen for everyone in the room. */
+  removeFromTheatre() {
+    this.sendControl({ type: 'clear-stage', actorName: this.snap.displayName })
+    this.removeFromTheatreLocal(null)
+  }
+
+  private removeFromTheatreLocal(by: string | null) {
+    this.stopTabCast()
+    this.stopDirectStream()
+    this.revokeBufferedStream()
+    this.cancelDownload()
+    this.sourceBeforeStream = null
+    this.set({ watchChoice: null, p2pOffer: null })
+    this.setSource(null)
+    if (by) this.pushNotice(`${by} removed the movie from the theatre`)
+  }
+
+  /** Small system line in chat. */
+  private pushNotice(text: string) {
+    this.pushChat({ id: uid(), senderId: 'system', senderName: 'Theatre', text, timestampMs: Date.now() })
   }
 
   private async serveP2pChunk(req: ChunkRequest): Promise<Uint8Array> {
@@ -685,6 +1308,12 @@ export class RoomController {
   private setSource(source: StageSource | null) {
     const keepsMedia = source?.kind === 'local-video' || source?.kind === 'music' || source?.kind === 'stream'
     if (this.snap.outgoing.media && !keepsMedia) this.stopDirectStream()
+    // Our shared file is no longer what's on screen: stop sharing it.
+    if (this.offered && source?.kind !== 'stream' && !(source?.kind === 'local-video' && source.file === this.offered.file)) this.revokeBufferedStream()
+    const sameTitle = (t: string | undefined) => source?.kind === 'local-video' && !!t && normalizeTitle(source.title) === normalizeTitle(t)
+    if (this.dl && source?.kind !== 'stream' && !sameTitle(this.dl.offer.title)) this.cancelDownload()
+    const choice = this.snap.watchChoice
+    if (choice && source?.kind !== 'stream' && !sameTitle(choice.title)) this.set({ watchChoice: null })
     this.set({ source, loadedMedia: null })
     this.broadcastPresence()
   }
@@ -741,6 +1370,8 @@ export class RoomController {
     }
     this.setSource({ kind: 'local-video', title: stripExtension(file.name), file })
     this.announceSource()
+    // Friends without the file can stream it or download it from us right away.
+    this.offerBufferedStream(file, stripExtension(file.name), 0)
   }
 
   loadYouTube(videoId: string, url: string, listId?: string) {
@@ -762,8 +1393,12 @@ export class RoomController {
       }
       // Viewer closed a stream: don't auto-switch back to it until it restarts.
       this.dismissedBroadcasts.add(`${src.peerId}:${src.streamKind}`)
-      const prev = this.sourceBeforeStream
+      let prev = this.sourceBeforeStream
       this.sourceBeforeStream = null
+      // Joined while the live stream was already on: fall back to the host's shared file.
+      const offer = this.snap.p2pOffer
+      if (!prev && offer && offer.peerId === src.peerId)
+        prev = { kind: 'local-video', title: offer.title, file: null, expectedDurationSec: offer.duration || undefined, announcedBy: this.snap.peers[offer.peerId]?.presence?.displayName }
       this.setSource(prev)
       return
     }
@@ -958,21 +1593,57 @@ export class RoomController {
     this.set({ local: { ...this.snap.local, ...partial, version: this.snap.local.version + 1 } })
   }
 
+  private micDeviceId: string | undefined
+
+  /**
+   * Cinema Sound: a muted mic is released completely (not just silenced), so phones
+   * leave "call audio" (earpiece routing, call volume, Bluetooth hands-free mode) and the
+   * movie plays on the real speakers at full quality.
+   */
+  private releaseMicIfMuted() {
+    if (!this.snap.local.micMuted || !loadCinemaSound()) return
+    const track = this.snap.local.stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') return
+    track.enabled = false
+    track.stop() // stays in the stream as an ended track; unmute swaps a fresh one in
+    restoreMediaRoute()
+  }
+
+  setCinemaSound(on: boolean) {
+    saveCinemaSound(on)
+    if (on) this.releaseMicIfMuted()
+    this.patchLocal({})
+  }
+
   async toggleMic() {
     const { stream, micMuted } = this.snap.local
-    if (micMuted && stream.getAudioTracks().length === 0) {
-      const { track, error } = await getAudioTrack()
+    const current = stream.getAudioTracks()[0]
+    if (micMuted && (!current || current.readyState === 'ended')) {
+      const { track, error } = await getAudioTrack(this.micDeviceId)
       if (!track) {
         this.patchLocal({ audioError: error })
         return
       }
-      stream.addTrack(track)
+      if (this.disposed) {
+        track.stop()
+        return
+      }
+      if (current && this.room) {
+        // Same sender, fresh track: no renegotiation, every peer hears it at once.
+        await this.room.replaceTrack(current, track).catch(() => {})
+        stream.removeTrack(current)
+        stream.addTrack(track)
+      } else {
+        if (current) stream.removeTrack(current)
+        stream.addTrack(track)
+        this.publishLocalStream()
+      }
       this.patchLocal({ micMuted: false, audioError: null })
       this.applyTrackEnabled()
-      this.publishLocalStream()
     } else {
       this.patchLocal({ micMuted: !micMuted })
       this.applyTrackEnabled()
+      this.releaseMicIfMuted()
     }
     this.broadcastPresence()
   }
@@ -1017,6 +1688,7 @@ export class RoomController {
   }
 
   async selectMic(deviceId: string) {
+    this.micDeviceId = deviceId
     const { track, error } = await getAudioTrack(deviceId)
     if (!track) {
       this.patchLocal({ audioError: error })
@@ -1035,6 +1707,7 @@ export class RoomController {
     }
     this.patchLocal({ audioError: null })
     this.applyTrackEnabled()
+    this.releaseMicIfMuted()
   }
 
   private async swapVideoTrack(opts: { facingMode?: FacingMode; videoDeviceId?: string }) {
@@ -1552,6 +2225,15 @@ export class RoomController {
     const issues = [issue, ...this.snap.diagnostics.issues.filter((i) => !(i.code === issue.code && i.peerId === issue.peerId))].slice(0, 8)
     this.set({ diagnostics: { ...this.snap.diagnostics, issues } })
     void this.pollDiagnostics()
+    // Found the other device but ICE failed: a fresh handshake often picks a path that
+    // works (new candidates, a relay that warmed up). Two quick automatic retries.
+    if (err.code === 'peer-connect-failed' && Object.keys(this.snap.peers).length === 0 && this.connectRetries < 2) {
+      this.connectRetries++
+      setTimeout(() => {
+        if (!this.disposed && Object.keys(this.snap.peers).length === 0 && Date.now() - this.lastRejoin > 3000 && !this.handshaking())
+          void this.rejoin()
+      }, 1000 * this.connectRetries)
+    }
     // Every seat taken: the people inside refuse new connections. If nobody let us
     // in, leave with a clear reason instead of waiting in an empty room.
     if (err.code === 'room-full' && !this.fullCheck) {
@@ -1613,6 +2295,7 @@ export class RoomController {
           iceState: rec?.iceState ?? pc.iceConnectionState,
           connectMs: rec?.connectedAt != null ? Math.round(rec.connectedAt - rec.createdAt) : null,
           protocol: stats.protocol,
+          ipv6: stats.ipv6,
         }
       }),
     )
@@ -1637,6 +2320,7 @@ export class RoomController {
       natBlocked: recentNatFailure && peerCount === 0,
       issues: this.snap.diagnostics.issues,
       customIce: this.snap.diagnostics.customIce,
+      network: this.snap.diagnostics.network,
     }
 
     const json = JSON.stringify({ diagnostics, diags })

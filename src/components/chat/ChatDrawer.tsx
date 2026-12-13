@@ -39,7 +39,7 @@ export default function ChatDrawer({ variant, onClose }: Props) {
   const [dragging, setDragging] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const { chat, selfId } = snap
+  const { chat, selfId, formerSelfIds } = snap
 
   const shareFiles = (files: File[]) => {
     for (const f of files.slice(0, 4)) {
@@ -98,7 +98,7 @@ export default function ChatDrawer({ variant, onClose }: Props) {
       <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3 scrollbar-thin">
         {chat.length === 0 && <p className="mt-8 text-center text-xs text-slate-500">Say hi 👋 — messages never touch a server.</p>}
         {chat.map((m) => (
-          <Message key={m.id} msg={m} mine={m.senderId === selfId} />
+          <Message key={m.id} msg={m} mine={m.senderId === selfId || formerSelfIds.includes(m.senderId)} />
         ))}
       </div>
 

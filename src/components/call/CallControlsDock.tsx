@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppConfig } from '../../config/appConfig'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { listDevices, type DeviceLists } from '../../lib/call/localMedia'
+import { loadCinemaSound } from '../../lib/call/cinemaAudio'
 import Switch from '../ui/Switch'
 
 type Props = {
@@ -45,6 +46,8 @@ export default function CallControlsDock(props: Props) {
       <button
         className={`icon-btn ${local.micMuted ? 'icon-btn-off' : ''}`}
         onClick={() => void ctl.toggleMic()}
+        data-haptic="select"
+        aria-label={local.micMuted ? 'Unmute mic' : 'Mute mic'}
         title={local.audioError ? `Mic: ${local.audioError}` : local.micMuted ? 'Unmute mic' : 'Mute mic'}
       >
         {local.micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -52,6 +55,8 @@ export default function CallControlsDock(props: Props) {
       <button
         className={`icon-btn ${!local.camEnabled ? 'icon-btn-off' : ''}`}
         onClick={() => void ctl.toggleCam()}
+        data-haptic="select"
+        aria-label={local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
         title={local.videoError ? `Camera: ${local.videoError}` : local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
       >
         {local.camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
@@ -100,6 +105,7 @@ export default function CallControlsDock(props: Props) {
                   key={emoji}
                   className="rounded-xl px-2 py-1.5 text-2xl transition hover:scale-125 hover:bg-white/10 active:scale-95"
                   onClick={() => ctl.sendReaction(emoji)}
+                  data-haptic="tap"
                 >
                   {emoji}
                 </button>
@@ -135,9 +141,25 @@ export default function CallControlsDock(props: Props) {
 
 /** Voice Auto-Ducking switches (shared by the desktop and mobile mixers). */
 function MixerOptions() {
-  const { ducking, setDucking } = useRoomContext()
+  const { ctl, snap, ducking, setDucking } = useRoomContext()
+  const [cinemaSound, setCinemaSound] = useState(loadCinemaSound)
+  const micLive = !snap.local.micMuted
   return (
     <div className="w-64 space-y-2 p-1 text-xs">
+      <Switch
+        checked={cinemaSound}
+        onChange={(v) => {
+          setCinemaSound(v)
+          ctl.setCinemaSound(v)
+        }}
+        label="Cinema Sound"
+        hint="Muting releases your mic completely, so phones play the movie on the real speakers in full quality — not the call earpiece."
+      />
+      {cinemaSound && micLive && (
+        <p className="rounded-lg border border-amber-400/25 bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-100">
+          Your mic is on, so phones and Bluetooth headphones use call audio. Mute it to get full cinema sound back; unmute any time to talk.
+        </p>
+      )}
       <Switch
         checked={ducking.enabled}
         onChange={(v) => setDucking({ enabled: v })}

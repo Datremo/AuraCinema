@@ -36,6 +36,7 @@ import type { RoomCredentials } from '../../lib/p2p/invite'
 import NetworkSettingsModal from '../room/NetworkSettingsModal'
 import CinemaEmblem from './CinemaEmblem'
 import CurtainIntro from './CurtainIntro'
+import InstallAppButton from '../ui/InstallAppButton'
 import EntryFlow, { type EntryStep } from './EntryFlow'
 import InvitationModal from '../invite/InvitationModal'
 import { looksLikeBrokenInvite } from '../../lib/p2p/inviteMeta'
@@ -575,6 +576,7 @@ function MobileHero({
               <MoodSelector value={mood} onChange={setMood} variant="compact" />
             </div>
             <div className="mt-auto space-y-1 border-t border-white/10 pt-3">
+              <InstallAppButton />
               <button className="cine-focus flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-cream/85 hover:bg-white/5" onClick={replayIntro}>
                 <RotateCcw className="h-4 w-4 text-gold" /> Replay intro
               </button>
@@ -756,6 +758,7 @@ function Sections({
             <CinemaEmblem size={26} /> AuraCinema
           </span>
           <div className="flex flex-wrap items-center justify-center gap-2">
+            <InstallAppButton className="cine-focus flex items-center gap-2 rounded-full px-3 py-2 hover:text-cream" />
             <button className="cine-focus flex items-center gap-2 rounded-full px-3 py-2 hover:text-cream" onClick={replayIntro}>
               <RotateCcw className="h-4 w-4" /> Replay intro
             </button>

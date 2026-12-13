@@ -1,5 +1,6 @@
 import { BatteryLow, ChevronRight, Clapperboard, FileVideo, Image as ImageIcon, Keyboard, Leaf, Settings, X } from 'lucide-react'
 import { markRoomOpen } from '../lib/p2p/openRooms'
+import { rememberSeat } from '../lib/p2p/seat'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isDark, useCinemaLighting } from '../hooks/useCinemaLighting'
 import { useIsDesktop } from '../hooks/useMediaQuery'
@@ -12,8 +13,13 @@ import { loadFlag, saveFlag } from '../lib/storage/prefs'
 import { clamp, formatTime } from '../lib/util'
 import CallControlsDock from './call/CallControlsDock'
 import FacecamBubbles from './call/FacecamBubbles'
-import ParticipantGrid from './call/ParticipantPanel'
+import ParticipantGrid, { CollapsibleStrip } from './call/ParticipantPanel'
 import RemoteAudio from './call/RemoteAudio'
+import RoomNotices from './room/RoomNotices'
+import InstallAppButton from './ui/InstallAppButton'
+import Switch from './ui/Switch'
+import { hapticsEnabled, hapticsSupported, setHapticsEnabled } from '../lib/cinema/haptics'
+import { RemoveFromTheatre } from './stage/UniversalMediaBar'
 import ChatDrawer from './chat/ChatDrawer'
 import TheatreBackdrop from './landing/TheatreBackdrop'
 import MoodSelector from './landing/MoodSelector'
@@ -163,6 +169,10 @@ export default function RoomView({ init, onExit }: Props) {
   // Lets an invitation opened in another tab say "you're already in this theatre".
   useEffect(() => markRoomOpen(init.creds.roomId), [init.creds.roomId])
 
+  // Keep this seat: a refresh comes straight back into the room.
+  useEffect(() => rememberSeat(init.creds.roomId, snap.displayName), [init.creds.roomId, snap.displayName])
+
+
   // Suggest Cool Mode once when the battery runs low.
   useEffect(() => watchLowBattery(() => setBatteryHint(true)), [])
 
@@ -248,6 +258,12 @@ export default function RoomView({ init, onExit }: Props) {
     setTimeout(() => setToastMsg((t) => (t?.id === id ? null : t)), 2600)
   }, [])
 
+  useEffect(() => {
+    if (!init.rejoined) return
+    const t = setTimeout(() => toast('Back in your seat — camera and mic are off until you turn them on'), 900)
+    return () => clearTimeout(t)
+  }, [init.rejoined, toast])
+
   const effectiveMediaVolume = Math.round(mediaVolume * duckLive.gain * 1000) / 1000
   useEffect(() => ctl.sync.setMediaVolume(effectiveMediaVolume), [ctl, effectiveMediaVolume])
 
@@ -277,7 +293,7 @@ export default function RoomView({ init, onExit }: Props) {
     return true
   }, [])
 
-  const othersCount = snap.chat.filter((m) => m.senderId !== snap.selfId).length
+  const othersCount = snap.chat.filter((m) => m.senderId !== snap.selfId && m.senderId !== 'system' && !snap.formerSelfIds.includes(m.senderId)).length
   const unread = chatOpen ? 0 : Math.max(0, othersCount - seenCount)
 
   const toggleChat = useCallback(() => {
@@ -589,7 +605,7 @@ export default function RoomView({ init, onExit }: Props) {
             {/* Mobile: participant strip under the screen while the lights are up. */}
             {!isDesktop && !immersive && (
               <div className="relative z-10 pt-1 pb-2">
-                <ParticipantGrid layout="row" />
+                <CollapsibleStrip />
               </div>
             )}
 
@@ -793,11 +809,14 @@ export default function RoomView({ init, onExit }: Props) {
               >
                 <FileVideo className="h-4 w-4 text-gold" /> Media · movie, music, links, sharing
               </button>
+              {snap.source && <RemoveFromTheatre wide />}
               {snap.source && (
                 <button className="btn-ghost w-full" onClick={() => { toggleCinemaView(); setMoreOpen(false) }}>
                   <Clapperboard className="h-4 w-4 text-gold" /> {immersive ? 'Show the theatre' : 'Cinema view'}
                 </button>
               )}
+              <HapticsRow />
+              <InstallAppButton className="btn-ghost w-full" />
               <div>
                 <p className="eyebrow mb-2">Atmosphere</p>
                 <MoodSelector value={mood} onChange={setMood} variant="compact" />
@@ -846,6 +865,7 @@ export default function RoomView({ init, onExit }: Props) {
         />
 
         <RemoteAudio />
+        <RoomNotices />
 
         {batteryHint && !snap.coolMode && (
           <div className="fixed top-16 right-3 z-[85] w-72 animate-fade-in">
@@ -872,7 +892,7 @@ export default function RoomView({ init, onExit }: Props) {
           </div>
         )}
 
-        {settingsOpen && <NetworkSettingsModal inRoom onClose={() => setSettingsOpen(false)} />}
+        {settingsOpen && <NetworkSettingsModal inRoom focusRelay={snap.diagnostics.natBlocked} onClose={() => setSettingsOpen(false)} />}
 
         {toastMsg && (
           <div className="pointer-events-none fixed bottom-20 left-1/2 z-[90] -translate-x-1/2 animate-fade-in">
@@ -881,5 +901,24 @@ export default function RoomView({ init, onExit }: Props) {
         )}
       </div>
     </RoomContext.Provider>
+  )
+}
+
+/** Phones: haptic feedback on/off. */
+function HapticsRow() {
+  const [on, setOn] = useState(hapticsEnabled)
+  if (!hapticsSupported()) return null
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+      <Switch
+        checked={on}
+        onChange={(v) => {
+          setOn(v)
+          setHapticsEnabled(v)
+        }}
+        label="Haptics"
+        hint="A light tap on play, mic, reactions and choices."
+      />
+    </div>
   )
 }

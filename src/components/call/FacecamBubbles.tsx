@@ -1,9 +1,10 @@
-import { Minimize2, PanelRight, Users, Video } from 'lucide-react'
+import { ChevronLeft, EyeOff, Minimize2, PanelRight, Users, Video, X } from 'lucide-react'
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { useOrderedParticipants } from '../../hooks/useOrderedParticipants'
 import { TileActions } from './ParticipantPanel'
 import VideoTile from './VideoTile'
+import { loadCamsMode, saveCamsMode, type CamsMode } from '../../lib/cinema/camsPref'
 
 type Corner = 'tl' | 'tr' | 'bl' | 'br'
 
@@ -22,7 +23,16 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
   const participants = useOrderedParticipants()
   const { speaking } = useRoomContext()
   const [corner, setCorner] = useState<Corner>('tr')
-  const [minimized, setMinimized] = useState(startMinimized)
+  const [mode, setModeState] = useState<CamsMode>(() => {
+    const saved = loadCamsMode()
+    return saved === 'shown' && startMinimized ? 'min' : saved
+  })
+  const setMode = (m: CamsMode) => {
+    setModeState(m)
+    saveCamsMode(m)
+  }
+  const minimized = mode === 'min'
+  const anyoneSpeaking = speaking.size > 0
   const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null)
   const start = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
@@ -59,6 +69,23 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
 
   const size = compact ? 'h-20 w-20 rounded-full' : 'h-24 w-32 rounded-2xl'
 
+  // Fully retracted: a slim tab on the screen edge (glows while someone talks).
+  if (mode === 'hidden') {
+    return (
+      <button
+        className={`press absolute top-1/2 right-0 z-30 flex h-14 w-6 -translate-y-1/2 items-center justify-center rounded-l-xl border border-r-0 border-white/10 bg-black/45 text-cream/70 backdrop-blur-md transition-all duration-300 hover:w-8 hover:bg-black/70 hover:text-cream ${
+          anyoneSpeaking ? 'opacity-100 shadow-[0_0_18px_-2px] shadow-gold/60 ring-1 ring-gold/50' : 'opacity-50 hover:opacity-100'
+        }`}
+        onClick={() => setMode('min')}
+        title={`Show the video call (${participants.length} in the theatre)`}
+        aria-label={`Show the video call (${participants.length} in the theatre)`}
+        data-haptic="tap"
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+    )
+  }
+
   return (
     <div
       ref={boxRef}
@@ -73,15 +100,27 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
       }}
     >
       {minimized ? (
-        <button
-          className="glass flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-200 shadow-xl"
-          onClick={() => setMinimized(false)}
-          title="Show cameras"
-          aria-label={`Show cameras (${participants.length} in the theatre)`}
-        >
-          <Video className="h-3.5 w-3.5 text-cyan-300" />
-          <Users className="h-3.5 w-3.5" /> {participants.length}
-        </button>
+        <div className="flex items-center gap-1 animate-fade-in">
+          <button
+            className={`glass press flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-200 shadow-xl ${anyoneSpeaking ? 'ring-1 ring-gold/60' : ''}`}
+            onClick={() => setMode('shown')}
+            title="Show cameras"
+            aria-label={`Show cameras (${participants.length} in the theatre)`}
+            data-haptic="tap"
+          >
+            <Video className="h-3.5 w-3.5 text-cyan-300" />
+            <Users className="h-3.5 w-3.5" /> {participants.length}
+          </button>
+          <button
+            className="glass press flex h-8 w-8 items-center justify-center rounded-full text-slate-300 hover:text-white"
+            onClick={() => setMode('hidden')}
+            title="Hide the video call — tucked into the screen edge"
+            aria-label="Hide the video call"
+            data-haptic="tap"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       ) : (
         <div className={`flex gap-2 ${corner[0] === 'b' ? 'flex-col-reverse' : 'flex-col'} cursor-grab active:cursor-grabbing`}>
           <div className={`flex gap-1.5 ${corner[1] === 'l' ? 'self-start' : 'self-end'}`}>
@@ -96,12 +135,22 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
               </button>
             )}
             <button
-              className="glass flex h-7 w-7 items-center justify-center rounded-full text-slate-300 hover:text-white"
-              onClick={() => setMinimized(true)}
+              className="glass press flex h-7 w-7 items-center justify-center rounded-full text-slate-300 hover:text-white"
+              onClick={() => setMode('min')}
               title="Minimize cameras"
               aria-label="Minimize cameras"
+              data-haptic="tap"
             >
               <Minimize2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              className="glass press flex h-7 w-7 items-center justify-center rounded-full text-slate-300 hover:text-white"
+              onClick={() => setMode('hidden')}
+              title="Hide the video call — watch without interruptions (voices keep playing)"
+              aria-label="Hide the video call"
+              data-haptic="tap"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
             </button>
           </div>
           {participants.map((p) => (

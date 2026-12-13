@@ -1,10 +1,16 @@
 import { Pause, Volume2 } from 'lucide-react'
+import { useEffect } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
+import { haptic } from '../../lib/cinema/haptics'
 
 /** "Paused by …" pill, 3-2-1 countdown, autoplay gesture prompt and floating reactions. */
 export default function SyncOverlays() {
   const { ctl, snap } = useRoomContext()
   const { sync, reactions, source } = snap
+  // 3 · 2 · 1 — felt as well as seen.
+  useEffect(() => {
+    if (sync.countdown != null) haptic(sync.countdown === 1 ? 'success' : 'tick')
+  }, [sync.countdown])
 
   return (
     <>

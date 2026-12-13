@@ -1,9 +1,10 @@
-import { CircleAlert, CircleCheck, Loader2, MonitorUp, Radio, RefreshCcw, Square } from 'lucide-react'
+import { CircleAlert, CircleCheck, Download, FolderOpen, Loader2, MonitorUp, Radio, RefreshCcw, Share2, Square, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { isTabCastSupported } from '../../lib/media/tabCast'
 import { qualityLabel, QUALITY_TIERS, type StreamQuality } from '../../lib/media/adaptiveDirectStream'
-import { formatStreamBadge as formatBadge, isTouchDevice } from '../../lib/util'
+import { formatBytes, formatStreamBadge as formatBadge, isTouchDevice } from '../../lib/util'
+import { DownloadProgress } from './WatchChooser'
 import CastHintToggle from './CastHintToggle'
 
 const QUALITY_OPTIONS: Array<[StreamQuality, string]> = [
@@ -46,39 +47,49 @@ export default function BroadcastControls() {
     if (err) toast(err)
   }
 
+  const viewerMovie = src?.kind === 'local-video' && !src.file
+  if (viewerMovie || (src?.kind === 'stream' && src.streamKind === 'media-stream' && src.peerId !== 'local')) return <ViewerWatchMode />
   if (!hasLocalMedia && !media && !cast && !castSupported && touch) return null
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
+      {snap.sharingFile && !media && (
+        <span className="pill border-gold/25 bg-gold/[0.06] text-gold-bright" title="Friends without this movie can stream your original file or download it, then everyone plays in sync">
+          <Share2 className="h-3 w-3" /> Sharing your file · {formatBytes(snap.sharingFile.size)}
+          {snap.sharingFile.playable === false ? ' · friends download it' : ' · friends stream or download it'}
+        </span>
+      )}
       {(hasLocalMedia || media) && (
         <div className="glass flex rounded-full p-0.5" role="radiogroup" aria-label="Sharing mode">
           <button
             role="radio"
             aria-checked={!media}
-            aria-label="Sync Mode (Both have file)"
+            aria-label="Sync: everyone plays the file"
             className={`rounded-full px-3 py-1 ${!media ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'}`}
             onClick={() => media && ctl.stopDirectStream()}
-            title="Everyone plays their own copy, perfectly synced (best quality, zero upload)"
+            title="Everyone plays the real file in perfect sync — their own copy, or yours streamed/downloaded as-is (best quality)"
+            data-haptic="select"
           >
             <RefreshCcw className="mr-1 inline h-3 w-3" />
-            Sync Mode <span className="hidden text-slate-400 xl:inline">(Both have file)</span>
+            Sync <span className="hidden text-slate-400 sm:inline">· original quality</span>
           </button>
           <button
             role="radio"
             aria-checked={!!media}
-            aria-label="Direct Stream (Stream to room)"
+            aria-label="Live stream (re-encoded)"
             className={`rounded-full px-3 py-1 ${media ? 'bg-rose-500/80 text-white' : 'text-slate-400 hover:text-slate-200'}`}
             onClick={() => !media && !busy && void startStream()}
             disabled={busy || !hasLocalMedia}
-            title="Only you have the file? Stream it live to everyone (uses your upload)"
+            title="Re-encode the picture live and push it to everyone. Lower quality and uses your upload — only for files friends can't play at all"
+            data-haptic="select"
           >
             {busy && !media ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> : <Radio className="mr-1 inline h-3 w-3" />}
-            Direct Stream <span className="hidden text-rose-100/70 xl:inline">(Stream to room)</span>
+            Live stream <span className="hidden text-rose-100/70 sm:inline">· re-encoded</span>
           </button>
         </div>
       )}
 
-      {(hasLocalMedia || media) && (
+      {media && (
         <select
           className="glass rounded-full border-0 bg-transparent px-3 py-1 text-xs text-slate-200 outline-none"
           value={media?.quality?.mode ?? quality}
@@ -150,6 +161,64 @@ export default function BroadcastControls() {
           </span>
         )
       )}
+    </div>
+  )
+}
+
+/** Viewer side: how I'm watching the host's movie, and a one-tap switch to another way. */
+function ViewerWatchMode() {
+  const { ctl, snap, toast } = useRoomContext()
+  const src = snap.source
+  const offer = snap.p2pOffer
+  const live = src?.kind === 'stream'
+  const dl = snap.download
+  const mode = live ? 'live' : snap.watchChoice?.mode ?? null
+  const pick = (f: File | undefined) => f && ctl.loadLocalVideo(f)
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-slate-400">How you watch:</span>
+        <div className="glass flex flex-wrap rounded-full p-0.5" role="radiogroup" aria-label="How you watch this movie">
+          <button
+            role="radio"
+            aria-checked={mode === 'stream'}
+            disabled={!offer || offer.playable === false}
+            className={`rounded-full px-3 py-1 disabled:opacity-40 ${mode === 'stream' ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+            onClick={() => {
+              if (live) ctl.clearSource()
+              if (offer) ctl.setWatchChoice({ title: offer.title, mode: 'stream' })
+            }}
+            title="Play the host's original file as it arrives (full quality)"
+            data-haptic="select"
+          >
+            <Zap className="mr-1 inline h-3 w-3" /> Stream original
+          </button>
+          <button
+            role="radio"
+            aria-checked={mode === 'download'}
+            disabled={!offer}
+            className={`rounded-full px-3 py-1 disabled:opacity-40 ${mode === 'download' ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+            onClick={() => {
+              if (live) ctl.clearSource()
+              void ctl.downloadMovie().then((e) => e && toast(e))
+            }}
+            title="Copy the movie to this device, then play it in perfect sync"
+            data-haptic="select"
+          >
+            <Download className="mr-1 inline h-3 w-3" /> Download & sync
+          </button>
+          {live && (
+            <span role="radio" aria-checked className="rounded-full bg-rose-500/80 px-3 py-1 text-white">
+              <Radio className="mr-1 inline h-3 w-3" /> Live stream
+            </span>
+          )}
+          <label className="cursor-pointer rounded-full px-3 py-1 text-slate-400 hover:text-slate-200" title="Use your own copy of the movie">
+            <FolderOpen className="mr-1 inline h-3 w-3" /> My copy
+            <input type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v" className="hidden" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
+          </label>
+        </div>
+      </div>
+      {dl && <DownloadProgress compact />}
     </div>
   )
 }

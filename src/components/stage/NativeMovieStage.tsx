@@ -167,13 +167,12 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
     }
   }, [audioMode, ctl])
 
-  // Host side of Buffered P2P: friends without this file can stream the original bytes
-  // (only when their browsers can play it natively — Dolby/DTS files use Direct Stream).
+  // Host side: the room already shares this file (see loadLocalVideo). Tell friends whether
+  // their browsers can play it as it streams in — Dolby/DTS audio can't, so for those
+  // files they download it instead (their own player decodes it).
   useEffect(() => {
-    if (nativeAudioOk) ctl.offerBufferedStream(file, title, duration)
-    else ctl.revokeBufferedStream()
-  }, [ctl, file, title, duration, nativeAudioOk])
-  useEffect(() => () => ctl.revokeBufferedStream(), [ctl, file])
+    ctl.updateOfferInfo(file, { duration, playable: nativeAudioOk })
+  }, [ctl, file, duration, nativeAudioOk])
 
   const pickAudio = (i: number) => {
     const t = audioTracks[i]
@@ -492,6 +491,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
             onClick={() => ctl.sync.togglePlay()}
             title={paused ? 'Play (Space)' : 'Pause (Space)'}
             aria-label={paused ? 'Play' : 'Pause'}
+            data-haptic="select"
           >
             {paused ? <Play className="ml-0.5 h-5 w-5" /> : <Pause className="h-5 w-5" />}
           </button>

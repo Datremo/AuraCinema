@@ -22,6 +22,42 @@ export default function StreamStage({ source }: Props) {
   const [needsUnmute, setNeedsUnmute] = useState(false)
   // Re-evaluated on every snapshot (add/removetrack bumps streamVersion).
   const hasVideo = !stream || stream.getVideoTracks().length > 0
+  const expectsVideo = status?.hasVideo ?? true
+  // Picture actually arriving (a live stream can be "connected" yet carry nothing).
+  const [flowing, setFlowing] = useState(false)
+  const [stalled, setStalled] = useState(false)
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || isLocal) return
+    let resent = false
+    setFlowing(false)
+    setStalled(false)
+    const startedAt = Date.now()
+    const check = () => {
+      const ok = v.videoWidth > 0 || (!expectsVideo && v.currentTime > 0)
+      setFlowing(ok)
+      if (ok) {
+        setStalled(false)
+        return
+      }
+      const waited = Date.now() - startedAt
+      // Empty after 6 s: ask the host to send it again once; after 14 s offer other ways.
+      if (waited > 6000 && !resent && source.peerId !== 'local') {
+        resent = true
+        ctl.requestStreamResend(source.peerId)
+      }
+      if (waited > 14000 && status?.status !== 'paused') setStalled(true)
+    }
+    const t = setInterval(check, 1000)
+    v.addEventListener('resize', check)
+    v.addEventListener('playing', check)
+    return () => {
+      clearInterval(t)
+      v.removeEventListener('resize', check)
+      v.removeEventListener('playing', check)
+    }
+  }, [stream, version, isLocal, expectsVideo, ctl, source.peerId, status?.status])
 
   useEffect(() => {
     const v = videoRef.current
@@ -61,13 +97,47 @@ export default function StreamStage({ source }: Props) {
   const isMedia = source.streamKind === 'media-stream'
   const title = isLocal ? (cast?.title ?? 'your screen') : (status?.title ?? (isMedia ? 'Live stream' : 'Shared tab'))
   const measured = isLocal ? formatBadge(cast?.height, cast?.kbps) : formatBadge(status?.height, status?.kbps)
-  const badge = [!isLocal && status?.quality ? status.quality : null, measured].filter(Boolean).join(' · ')
+  const badge = [!isLocal && status?.quality ? status.quality : null, status?.kbps === 0 ? null : measured].filter(Boolean).join(' · ')
 
   return (
     <div className="relative flex h-full w-full items-center justify-center bg-black">
       <video ref={videoRef} autoPlay playsInline className={`h-full w-full object-contain ${hasVideo ? '' : 'invisible'}`} />
 
-      {!hasVideo && stream && (
+      {!isLocal && stream && expectsVideo && !flowing && !stalled && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="glass flex items-center gap-3 rounded-2xl px-4 py-3 text-sm text-slate-300">
+            <Loader2 className="h-4 w-4 animate-spin text-cyan-300" /> {paused ? `Paused by ${status?.pausedBy ?? host}` : `Tuning in to ${host}’s live stream…`}
+          </div>
+        </div>
+      )}
+
+      {stalled && !flowing && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4">
+          <div className="glass max-w-md rounded-3xl p-5 text-center animate-fade-in">
+            <p className="font-semibold text-white">The live stream isn’t reaching you</p>
+            <p className="mt-1.5 text-sm text-slate-400">
+              A live stream is re-encoded on {host}’s device and squeezed through their upload, so it can be slow and soft. Streaming the
+              original file, or downloading it, plays in full quality.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button className="btn-primary" onClick={() => ctl.clearSource()}>
+                Watch another way
+              </button>
+              <button
+                className="btn-ghost"
+                onClick={() => {
+                  setStalled(false)
+                  ctl.requestStreamResend(source.peerId)
+                }}
+              >
+                Try the live stream again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!hasVideo && !expectsVideo && stream && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-300">
           <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/20 to-indigo-500/20">
             <Radio className="h-9 w-9 text-cyan-300" />
@@ -102,7 +172,7 @@ export default function StreamStage({ source }: Props) {
           </span>
         </span>
         {badge && <span className="pill glass font-mono text-[11px] text-cyan-200">{badge}</span>}
-        {!isLocal && status && !status.hasAudio && (
+        {!isLocal && status && !status.hasAudio && flowing && (
           <span className="pill glass text-amber-200">{isMedia ? 'No audio in this stream' : 'Tab audio not shared'}</span>
         )}
         {isLocal && cast && !cast.hasAudio && (

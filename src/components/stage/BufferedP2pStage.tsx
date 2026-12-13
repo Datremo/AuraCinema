@@ -1,4 +1,4 @@
-import { Loader2, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Wifi } from 'lucide-react'
+import { Download, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Wifi } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useHtmlMediaSync } from '../../hooks/useHtmlMediaSync'
 import PlayerVolume from './PlayerVolume'
@@ -17,7 +17,8 @@ type Props = { offer: BufferedOffer & { peerId: string }; title: string; fallbac
  * server, with ~20 s read-ahead in RAM. Sync is the normal Sync Mode engine.
  */
 export default function BufferedP2pStage({ offer, title, fallback }: Props) {
-  const { ctl, fullscreen, toggleFullscreen } = useRoomContext()
+  const { ctl, snap, fullscreen, toggleFullscreen, toast } = useRoomContext()
+  const dl = snap.download?.streamId === offer.streamId ? snap.download : null
   const videoRef = useRef<HTMLVideoElement>(null)
   const [sw, setSw] = useState<'pending' | 'ready' | 'unavailable'>('pending')
   const [time, setTime] = useState(0)
@@ -138,11 +139,27 @@ export default function BufferedP2pStage({ offer, title, fallback }: Props) {
           className="pill glass text-emerald-200"
           title={`Playing ${offer.name} straight from the host's disk over the encrypted peer-to-peer link — original quality, nothing re-encoded`}
         >
-          <Wifi className="h-3.5 w-3.5" /> Buffered P2P · Zero Re-encode
+          <Wifi className="h-3.5 w-3.5" /> Streaming original
         </span>
         <span className={`pill glass ${aheadSec >= 8 ? 'text-slate-200' : 'text-amber-200'}`} title="Movie already downloaded ahead of the playhead">
           {Math.round(aheadSec)} s buffered
         </span>
+        {dl ? (
+          <span className="pill glass text-gold-bright tabular-nums" title="Downloading in the background — playback switches to your own copy when it's done">
+            <Download className="h-3.5 w-3.5" /> {dl.status === 'error' ? 'Download stopped' : `Downloading ${Math.floor((dl.received / Math.max(1, dl.size)) * 100)}%`}
+          </span>
+        ) : (
+          <button
+            className="pill glass text-gold-bright hover:bg-white/10"
+            onClick={() => void ctl.downloadMovie().then((e) => e && toast(e))}
+            title="Copy the movie to this device in the background; playback switches to your copy when it's done (smoothest, perfect sync)"
+          >
+            <Download className="h-3.5 w-3.5" /> Download for smooth playback
+          </button>
+        )}
+        <button className="pill glass text-slate-300 hover:bg-white/10" onClick={() => ctl.setWatchChoice(null)} title="Choose another way to watch">
+          Change
+        </button>
       </div>
 
       {paused && !waiting && sw === 'ready' && (
@@ -181,6 +198,7 @@ export default function BufferedP2pStage({ offer, title, fallback }: Props) {
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-cyan-300/80 bg-black/40 text-cyan-200 shadow-[0_0_22px_-4px] shadow-cyan-300/60 transition hover:scale-105 hover:bg-black/60 active:scale-95"
             onClick={() => ctl.sync.togglePlay()}
             aria-label={paused ? 'Play' : 'Pause'}
+            data-haptic="select"
           >
             {paused ? <Play className="ml-0.5 h-5 w-5" /> : <Pause className="h-5 w-5" />}
           </button>

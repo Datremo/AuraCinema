@@ -1,11 +1,12 @@
-import { AudioLines, Captions, Cpu, FileVideo, Leaf, Loader2, Sparkles, Upload, Zap } from 'lucide-react'
+import { AudioLines, Captions, Cpu, Leaf, Loader2, Sparkles, Zap } from 'lucide-react'
 import type { MoviElement } from 'movi-player/element'
 import { useEffect, useRef, useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { probeNativePlayback, type ProbeResult } from '../../lib/media/nativeProbe'
 import type { PlayerAdapter, StageSource } from '../../lib/media/types'
-import { formatTime, langName } from '../../lib/util'
+import { formatTime, langName, normalizeTitle } from '../../lib/util'
 import BufferedP2pStage from './BufferedP2pStage'
+import WatchChooser from './WatchChooser'
 import NativeMovieStage from './NativeMovieStage'
 import { FileRevokedOverlay, Menu, MenuItem, MenuNote, SubtitleTools, type SubSize } from './StageMenus'
 
@@ -32,12 +33,13 @@ type PaddingPatchable = { setSubtitleControlsPadding: (px: number) => void; __au
 export default function LocalMovieStage({ source }: Props) {
   const { snap } = useRoomContext()
   if (!source.file) {
-    // No copy here, but the host offers theirs: play it over P2P, zero re-encode.
-    const offer = snap.p2pOffer
-    if (offer && offer.title === source.title) {
-      return <BufferedP2pStage key={offer.streamId} offer={offer} title={source.title} fallback={<WaitingForCopy source={source} />} />
+    // No copy here: stream the host's original bytes, download them, or pick our own copy.
+    const offer = snap.p2pOffer && normalizeTitle(snap.p2pOffer.title) === normalizeTitle(source.title) ? snap.p2pOffer : null
+    const choice = snap.watchChoice && normalizeTitle(snap.watchChoice.title) === normalizeTitle(source.title) ? snap.watchChoice.mode : null
+    if (offer && choice === 'stream' && offer.playable !== false) {
+      return <BufferedP2pStage key={offer.streamId} offer={offer} title={source.title} fallback={<WatchChooser source={source} />} />
     }
-    return <WaitingForCopy source={source} />
+    return <WatchChooser source={source} />
   }
   return <EngineGate key={`${source.file.name}:${source.file.size}`} file={source.file} title={source.title} />
 }
@@ -93,42 +95,6 @@ function EngineGate({ file, title }: { file: File; title: string }) {
       whyAdvanced={result?.native ? null : (result?.reason ?? null)}
       onFast={() => switchTo('native')}
     />
-  )
-}
-
-function WaitingForCopy({ source }: Props) {
-  const { ctl } = useRoomContext()
-  const inputRef = useRef<HTMLInputElement>(null)
-  return (
-    <div className="flex h-full w-full items-center justify-center p-6">
-      <div className="glass max-w-md rounded-3xl p-6 text-center animate-fade-in">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-300">
-          <FileVideo className="h-7 w-7" />
-        </div>
-        <h3 className="text-lg font-semibold text-white">{source.announcedBy ?? 'A friend'} is watching a local movie</h3>
-        <p className="mt-1 truncate text-sm text-slate-300">“{source.title}”</p>
-        {source.expectedDurationSec ? (
-          <p className="mt-0.5 text-xs text-slate-500">Duration {formatTime(source.expectedDurationSec)}</p>
-        ) : null}
-        <p className="mt-4 text-sm text-slate-400">
-          Sync Mode plays from your own copy — nothing is uploaded. Drop the same file here or pick it to join in.
-        </p>
-        <button className="btn-primary mt-5" onClick={() => inputRef.current?.click()}>
-          <Upload className="h-4 w-4" /> Choose my copy
-        </button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept="video/*,.mkv,.mp4,.webm,.mov,.m4v"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) ctl.loadLocalVideo(f)
-            e.target.value = ''
-          }}
-        />
-      </div>
-    </div>
   )
 }
 
@@ -234,6 +200,8 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
         el.setSubtitleDelay(subPrefs.current.delayMs / 1000)
         el.subtitleSize = SUB_SIZE[subPrefs.current.size]
         ctl.setCaptureTarget({ type: 'movi', el })
+        // Needs the Advanced engine here, so friends' browsers can't stream it as-is either.
+        ctl.updateOfferInfo(file, { duration: el.duration || 0 })
         adapter = {
           kind: 'local-video',
           supportsFineRate: true,
@@ -316,6 +284,11 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
       }
     }
   }, [file, title, ctl, setSubtitleSink, toast])
+
+  // Friends' browsers can stream this file as-is only if this browser could (Fast engine).
+  useEffect(() => {
+    if (!loading) ctl.updateOfferInfo(file, { playable: canFast })
+  }, [ctl, file, canFast, loading])
 
   // Cool Mode: no ambient glow, small read-ahead buffer. Restored when it turns off.
   useEffect(() => {

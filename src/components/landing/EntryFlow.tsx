@@ -306,7 +306,7 @@ function Create({
         <DevicePanel entry={entry} open={devicesOpen} setOpen={setDevicesOpen} />
       </div>
 
-      <button type="submit" className="btn-gold cine-focus mt-6 w-full py-3.5 text-base" disabled={entry.busy}>
+      <button type="submit" data-haptic="success" className="btn-gold cine-focus mt-6 w-full py-3.5 text-base" disabled={entry.busy}>
         Create Theatre <ArrowRight className="h-5 w-5" />
       </button>
 
@@ -499,6 +499,7 @@ function Invite({
         <button
           className="btn-gold cine-focus mt-5 w-full py-3.5 text-base"
           disabled={entry.busy}
+      data-haptic="success"
           onClick={() => {
             rememberInviteMeta(creds.roomId, meta)
             void entry.go(creds)
@@ -614,7 +615,7 @@ function Join({ headingRef, entry, invite }: { headingRef: React.RefObject<HTMLH
         <DevicePanel entry={entry} open={devicesOpen} setOpen={setDevicesOpen} />
       </div>
 
-      <button type="submit" className="btn-gold cine-focus mt-6 w-full py-3.5 text-base" disabled={entry.busy || (!invite && !text.trim())}>
+      <button type="submit" data-haptic="success" className="btn-gold cine-focus mt-6 w-full py-3.5 text-base" disabled={entry.busy || (!invite && !text.trim())}>
         {entry.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowRight className="h-5 w-5" />} {entry.busy ? 'Connecting…' : 'Join Theatre'}
       </button>
       {/* Space is always reserved, so the browser's permission prompt never shifts the layout. */}
