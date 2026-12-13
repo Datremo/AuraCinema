@@ -1,9 +1,27 @@
-import { Loader2, MonitorUp, Pause, Play, Radio, Square, Volume2, VolumeX } from 'lucide-react'
+import { Crop, Expand, Loader2, MonitorUp, Pause, Play, Radio, Shrink, Square, Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import type { StageSource } from '../../lib/media/types'
 import { clamp, formatStreamBadge as formatBadge } from '../../lib/util'
 import CastHintToggle from './CastHintToggle'
+import { cropTransform, detectContentBox, FULL_BOX, sameBox, type ContentBox } from '../../lib/media/autoCrop'
+
+/** How the picture sits on this screen: trim black margins, fill (may crop edges), or show all. */
+type FitMode = 'auto' | 'fill' | 'fit'
+const FIT_KEY = 'auracinema:streamFit'
+const loadFit = (): FitMode => {
+  try {
+    const v = localStorage.getItem(FIT_KEY)
+    return v === 'fill' || v === 'fit' ? v : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+const FIT_NEXT: Record<FitMode, FitMode> = { auto: 'fill', fill: 'fit', fit: 'auto' }
+const FIT_LABEL: Record<FitMode, string> = { auto: 'Auto-crop', fill: 'Fill', fit: 'Fit' }
+
+/** Chrome names a captured tab "web-contents-media-stream://…" — show something human. */
+const humanTitle = (t: string) => (/^(web-contents-media-stream|screen:|window:)/i.test(t) ? 'Shared tab' : t)
 
 type Props = { source: Extract<StageSource, { kind: 'stream' }> }
 
@@ -26,6 +44,68 @@ export default function StreamStage({ source }: Props) {
   // Picture actually arriving (a live stream can be "connected" yet carry nothing).
   const [flowing, setFlowing] = useState(false)
   const [stalled, setStalled] = useState(false)
+
+  // ── Fit: trim the shared page's black margins so the movie fills the screen ──
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState<FitMode>(loadFit)
+  const [crop, setCrop] = useState<ContentBox>(FULL_BOX)
+  const [size, setSize] = useState({ cw: 0, ch: 0, vw: 0, vh: 0 })
+  useEffect(() => {
+    const box = boxRef.current
+    const v = videoRef.current
+    if (!box || !v) return
+    const measure = () => setSize({ cw: box.clientWidth, ch: box.clientHeight, vw: v.videoWidth, vh: v.videoHeight })
+    const ro = new ResizeObserver(measure)
+    ro.observe(box)
+    v.addEventListener('resize', measure)
+    v.addEventListener('loadedmetadata', measure)
+    return () => {
+      ro.disconnect()
+      v.removeEventListener('resize', measure)
+      v.removeEventListener('loadedmetadata', measure)
+    }
+  }, [])
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || fit !== 'auto' || !flowing) return
+    let pending: ContentBox | null = null
+    const sample = () => {
+      if (document.hidden) return
+      const found = detectContentBox(v)
+      if (!found) return
+      // Change only when two samples agree: no jumping around on a dark or busy frame.
+      if (pending && sameBox(pending, found)) setCrop((cur) => (sameBox(cur, found, 0.012) ? cur : found))
+      pending = found
+    }
+    sample()
+    const t = setInterval(sample, 1500)
+    return () => clearInterval(t)
+  }, [fit, flowing, stream, version])
+  const cycleFit = () => {
+    const next = FIT_NEXT[fit]
+    setFit(next)
+    try {
+      localStorage.setItem(FIT_KEY, next)
+    } catch {
+      /* storage blocked */
+    }
+  }
+  const transform = fit === 'auto' ? cropTransform(crop, size.vw, size.vh, size.cw, size.ch) : 'none'
+
+  // ── Controls fade away while the movie plays; a tap brings them back ──
+  const [showUi, setShowUi] = useState(true)
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const poke = () => {
+    setShowUi(true)
+    if (hideTimer.current) clearTimeout(hideTimer.current)
+    hideTimer.current = setTimeout(() => setShowUi(false), 3200)
+  }
+  useEffect(() => {
+    hideTimer.current = setTimeout(() => setShowUi(false), 4000)
+    return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current)
+    }
+  }, [])
 
   useEffect(() => {
     const v = videoRef.current
@@ -95,13 +175,26 @@ export default function StreamStage({ source }: Props) {
 
   const paused = status?.status === 'paused'
   const isMedia = source.streamKind === 'media-stream'
-  const title = isLocal ? (cast?.title ?? 'your screen') : (status?.title ?? (isMedia ? 'Live stream' : 'Shared tab'))
+  const title = humanTitle(isLocal ? (cast?.title ?? 'your screen') : (status?.title ?? (isMedia ? 'Live stream' : 'Shared tab')))
   const measured = isLocal ? formatBadge(cast?.height, cast?.kbps) : formatBadge(status?.height, status?.kbps)
   const badge = [!isLocal && status?.quality ? status.quality : null, status?.kbps === 0 ? null : measured].filter(Boolean).join(' · ')
+  const uiVisible = showUi || !flowing || paused || isLocal
+  const fade = `transition-opacity duration-500 ${uiVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center bg-black">
-      <video ref={videoRef} autoPlay playsInline className={`h-full w-full object-contain ${hasVideo ? '' : 'invisible'}`} />
+    <div
+      ref={boxRef}
+      className={`relative flex h-full w-full items-center justify-center overflow-hidden bg-black ${uiVisible ? '' : 'cursor-none'}`}
+      onPointerMove={poke}
+      onPointerDown={poke}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        style={{ transform, transition: 'transform 700ms cubic-bezier(0.32, 0.72, 0, 1)' }}
+        className={`h-full w-full ${fit === 'fill' ? 'object-cover' : 'object-contain'} ${hasVideo ? '' : 'invisible'}`}
+      />
 
       {!isLocal && stream && expectsVideo && !flowing && !stalled && (
         <div className="absolute inset-0 flex items-center justify-center">
@@ -155,7 +248,7 @@ export default function StreamStage({ source }: Props) {
       )}
 
       {/* Header: who's streaming what, at what quality */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+      <div className={`pointer-events-none absolute top-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 ${fade}`}>
         <span className="pill glass max-w-full text-slate-100">
           <span className="relative flex h-2 w-2">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-60" />
@@ -186,7 +279,7 @@ export default function StreamStage({ source }: Props) {
       </div>
 
       {/* Bottom controls */}
-      <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
+      <div className={`absolute right-3 bottom-3 z-20 flex items-center gap-2 ${fade}`}>
         {isLocal && cast ? (
           <>
             <CastHintToggle />
@@ -200,6 +293,18 @@ export default function StreamStage({ source }: Props) {
               <button className="btn-ghost px-3 py-2 text-xs" onClick={() => ctl.requestHostToggle(key)} title={`Ask ${host}’s player to ${paused ? 'resume' : 'pause'} for everyone`}>
                 {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                 {paused ? 'Resume for all' : 'Pause for all'}
+              </button>
+            )}
+            {hasVideo && (
+              <button
+                className="glass flex items-center gap-1.5 rounded-full px-3 py-2 text-[11px] text-slate-200"
+                onClick={cycleFit}
+                data-haptic="select"
+                title="Auto-crop trims the shared page's black margins · Fill covers the screen · Fit shows everything"
+                aria-label={`Picture: ${FIT_LABEL[fit]} (tap to change)`}
+              >
+                {fit === 'auto' ? <Crop className="h-3.5 w-3.5 text-cyan-300" /> : fit === 'fill' ? <Expand className="h-3.5 w-3.5 text-cyan-300" /> : <Shrink className="h-3.5 w-3.5 text-cyan-300" />}
+                {FIT_LABEL[fit]}
               </button>
             )}
             <label className="glass flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-slate-300" title="Stream volume">

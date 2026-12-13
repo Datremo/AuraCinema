@@ -89,17 +89,17 @@ export default function BroadcastControls() {
         </div>
       )}
 
-      {media && (
+      {(media || cast?.quality) && (
         <select
           className="glass rounded-full border-0 bg-transparent px-3 py-1 text-xs text-slate-200 outline-none"
-          value={media?.quality?.mode ?? quality}
+          value={(media ?? cast)?.quality?.mode ?? quality}
           onChange={(e) => {
             const q = e.target.value as StreamQuality
             setQuality(q)
-            if (media) ctl.setStreamQuality(q)
+            ctl.setStreamQuality(q)
           }}
-          aria-label="Direct Stream quality"
-          title="Direct Stream quality — Auto steps down on a weak network and back up when it's clean"
+          aria-label="Stream quality"
+          title="Stream quality — Auto steps down on a weak network and back up when it's clean"
         >
           {QUALITY_OPTIONS.map(([id, label]) => (
             <option key={id} value={id} className="bg-panel">

@@ -8,7 +8,7 @@ import { loadCinemaSound, restoreMediaRoute, saveCinemaSound } from '../call/cin
 import { applyFacecamProfile, applySenderBitrate, getAudioTrack, getVideoTrack, stopStream, type FacingMode } from '../call/localMedia'
 import { DirectStreamer, type AudioHealth, type CaptureTarget } from '../media/directStream'
 import { detectSource, SUBTITLE_FILE_RE } from '../media/sourceDetect'
-import { setCastHint, startTabCast, type CastHint } from '../media/tabCast'
+import { castTitle, setCastHint, startTabCast, type CastHint } from '../media/tabCast'
 import { hasTurn, loadCustomIce, prefetchMeteredIce } from '../storage/networkSettings'
 import { SyncEngine, type SyncUiState } from '../media/syncEngine'
 import type { PlayerAdapter, StageSource } from '../media/types'
@@ -287,6 +287,8 @@ export class RoomController {
   private captureTarget: CaptureTarget | null = null
   private streamer: DirectStreamer | null = null
   private adaptive: AdaptiveSender | null = null
+  /** Screen / tab share in "Video" mode: same YouTube-style auto quality as Direct Stream. */
+  private castAdaptive: AdaptiveSender | null = null
   private sourceBeforeStream: StageSource | null = null
   private dismissedBroadcasts = new Set<string>()
   private blobUrls: string[] = []
@@ -1889,6 +1891,7 @@ export class RoomController {
   /** Host override for Direct Stream quality: Auto (adaptive) or a fixed tier. */
   setStreamQuality(mode: StreamQuality) {
     this.adaptive?.setMode(mode)
+    this.castAdaptive?.setMode(mode)
   }
 
   private sendersFor(track: MediaStreamTrack | undefined) {
@@ -1922,7 +1925,7 @@ export class RoomController {
     const out: OutgoingBroadcast = {
       kind: 'tab-cast',
       stream,
-      title: video?.label || 'Shared tab',
+      title: castTitle(video),
       hint,
       hasAudio: stream.getAudioTracks().length > 0,
       hasVideo: !!video,
@@ -1939,9 +1942,27 @@ export class RoomController {
     } catch {
       /* forwarded on join */
     }
+    if (hint === 'motion') this.startCastAdaptive(stream)
     await this.sendStreamStatus('tab-cast')
     void this.applyBroadcastEncoding()
     return null
+  }
+
+  /** Video in a shared tab/screen: sharp picture, high bitrate, steps down only on real trouble. */
+  private startCastAdaptive(stream: MediaStream) {
+    this.castAdaptive?.stop()
+    const track = stream.getVideoTracks()[0]
+    const adaptive = new AdaptiveSender({
+      getSenders: () => this.sendersFor(track),
+      sourceHeight: () => track?.getSettings().height || this.snap.outgoing.cast?.height || 0,
+      onChange: (q) => {
+        this.patchOutgoing('tab-cast', { quality: q })
+        void this.sendStreamStatus('tab-cast')
+      },
+    })
+    this.castAdaptive = adaptive
+    this.patchOutgoing('tab-cast', { quality: adaptive.state })
+    adaptive.start()
   }
 
   setCastHint(hint: CastHint) {
@@ -1949,6 +1970,12 @@ export class RoomController {
     if (!out) return
     setCastHint(out.stream, hint)
     this.patchOutgoing('tab-cast', { hint })
+    if (hint === 'motion') this.startCastAdaptive(out.stream)
+    else {
+      this.castAdaptive?.stop()
+      this.castAdaptive = null
+      this.patchOutgoing('tab-cast', { quality: undefined })
+    }
     void this.applyBroadcastEncoding()
   }
 
@@ -1972,6 +1999,9 @@ export class RoomController {
       this.streamer = null
       this.adaptive?.stop()
       this.adaptive = null
+    } else {
+      this.castAdaptive?.stop()
+      this.castAdaptive = null
     }
     try {
       this.room?.removeStream(out.stream)
@@ -2021,11 +2051,10 @@ export class RoomController {
     // Direct Stream: the adaptive sender owns its caps (covers new viewers' senders too).
     if (this.snap.outgoing.media) await this.adaptive?.reapply()
     const cast = this.snap.outgoing.cast
-    if (cast) {
-      await applySenderBitrate(pcs, cast.stream.getVideoTracks()[0], {
-        maxBitrate: cast.hint === 'detail' ? 2_500_000 : 3_000_000,
-        maxFramerate: cast.hint === 'detail' ? 15 : 30,
-      })
+    if (cast && this.castAdaptive) await this.castAdaptive.reapply()
+    else if (cast) {
+      // "Text" mode (slides, documents): full resolution, fewer frames.
+      await applySenderBitrate(pcs, cast.stream.getVideoTracks()[0], { maxBitrate: 2_500_000, maxFramerate: 15 })
     }
   }
 

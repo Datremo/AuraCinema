@@ -20,7 +20,8 @@ type DisplayOptions = DisplayMediaStreamOptions & {
  * (NotAllowedError) is rethrown so callers can stay quiet.
  */
 export const startTabCast = async (hint: CastHint): Promise<MediaStream> => {
-  const video: MediaTrackConstraints = { frameRate: { ideal: 24, max: 30 } }
+  // Ask for the full picture: without a size hint some browsers capture a tab scaled down.
+  const video: MediaTrackConstraints = { frameRate: { ideal: 30, max: 30 }, width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 } }
   const extras: Partial<DisplayOptions> = { selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include' }
   let stream: MediaStream
   try {
@@ -35,4 +36,13 @@ export const startTabCast = async (hint: CastHint): Promise<MediaStream> => {
 
 export const setCastHint = (stream: MediaStream, hint: CastHint) => {
   stream.getVideoTracks().forEach((t) => (t.contentHint = hint))
+}
+
+/** A human name for what's being shared (Chrome labels a tab "web-contents-media-stream://…"). */
+export const castTitle = (track?: MediaStreamTrack): string => {
+  const surface = (track?.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)?.displaySurface
+  const label = track?.label ?? ''
+  if (surface === 'monitor') return 'Shared screen'
+  if (!label || /^(web-contents-media-stream|screen:|window:)/i.test(label)) return surface === 'window' ? 'Shared window' : 'Shared tab'
+  return label
 }
