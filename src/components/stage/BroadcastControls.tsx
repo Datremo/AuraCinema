@@ -2,17 +2,13 @@ import { CircleAlert, CircleCheck, Download, FolderOpen, Loader2, MonitorUp, Rad
 import { useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { isTabCastSupported } from '../../lib/media/tabCast'
-import { qualityLabel, QUALITY_TIERS, type StreamQuality } from '../../lib/media/adaptiveDirectStream'
+import { qualityLabel, type StreamQuality } from '../../lib/media/adaptiveDirectStream'
+import { QUALITY_OPTIONS } from '../../lib/media/qualityOptions'
 import { formatBytes, formatStreamBadge as formatBadge, isTouchDevice } from '../../lib/util'
 import { DownloadProgress } from './WatchChooser'
 import CastHintToggle from './CastHintToggle'
+import { openCastSetup } from '../../lib/media/castSetupEvent'
 
-const QUALITY_OPTIONS: Array<[StreamQuality, string]> = [
-  ['auto', 'Auto · adapts to each network'],
-  ...(Object.entries(QUALITY_TIERS) as Array<[StreamQuality, (typeof QUALITY_TIERS)['720p']]>).map(
-    ([id, t]): [StreamQuality, string] => [id, `${id} · ${t.maxFramerate}fps · ${(t.maxBitrate / 1_000_000).toFixed(1)} Mbps`],
-  ),
-]
 
 /**
  * Host-side broadcast controls in the media bar:
@@ -40,12 +36,7 @@ export default function BroadcastControls() {
     else toast('Streaming your copy to the room')
   }
 
-  const startCast = async () => {
-    setBusy(true)
-    const err = await ctl.startTabCast('motion')
-    setBusy(false)
-    if (err) toast(err)
-  }
+  const startCast = () => openCastSetup()
 
   const viewerMovie = src?.kind === 'local-video' && !src.file
   if (viewerMovie || (src?.kind === 'stream' && src.streamKind === 'media-stream' && src.peerId !== 'local')) return <ViewerWatchMode />
@@ -133,8 +124,9 @@ export default function BroadcastControls() {
         </>
       )}
 
+      {/* With nothing on screen, the big "Share your screen" button on the stage is the one entry. */}
       {castSupported ? (
-        cast ? (
+        !src && !cast ? null : cast ? (
           <>
             <CastHintToggle />
             <button className="btn-ghost px-2.5 py-1 text-xs text-rose-200" onClick={() => ctl.stopTabCast()}>
@@ -144,11 +136,11 @@ export default function BroadcastControls() {
         ) : (
           <button
             className="btn-ghost px-2.5 py-1 text-xs"
-            onClick={() => void startCast()}
+            onClick={startCast}
             disabled={busy}
             title="Share a browser tab (with its audio), a window or your screen with the room"
           >
-            <MonitorUp className="h-3.5 w-3.5 text-cyan-300" /> Cast Tab / Screen
+            <MonitorUp className="h-3.5 w-3.5 text-cyan-300" /> Share screen
           </button>
         )
       ) : (

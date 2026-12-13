@@ -1,4 +1,16 @@
-import { AudioLines, BatteryLow, Captions, ChevronRight, Clapperboard, FileVideo, Image as ImageIcon, Keyboard, Leaf, Settings, X } from 'lucide-react'
+import {
+  AudioLines,
+  BatteryLow,
+  Captions,
+  ChevronRight,
+  Clapperboard,
+  FileVideo,
+  Image as ImageIcon,
+  Keyboard,
+  Leaf,
+  Settings,
+  X,
+} from 'lucide-react'
 import { markRoomOpen } from '../lib/p2p/openRooms'
 import { rememberSeat } from '../lib/p2p/seat'
 import { openTracksPanel } from '../lib/media/trackShare'
@@ -18,6 +30,7 @@ import ParticipantGrid, { CollapsibleStrip } from './call/ParticipantPanel'
 import RemoteAudio from './call/RemoteAudio'
 import RoomNotices from './room/RoomNotices'
 import InstallAppButton from './ui/InstallAppButton'
+import CastSetupHost from './stage/CastSetup'
 import Switch from './ui/Switch'
 import { hapticsEnabled, hapticsSupported, setHapticsEnabled } from '../lib/cinema/haptics'
 import { RemoveFromTheatre } from './stage/UniversalMediaBar'
@@ -26,13 +39,7 @@ import TheatreBackdrop from './landing/TheatreBackdrop'
 import MoodSelector from './landing/MoodSelector'
 import NetworkSettingsModal from './room/NetworkSettingsModal'
 import { RoomContext, type DuckingState, type RoomContextValue, type SubtitleSink } from './room/RoomContext'
-import {
-  EdgeTabs,
-  ExpandedParticipant,
-  MobileNav,
-  Sheet,
-  TheatreRail,
-} from './room/TheatreChrome'
+import { EdgeTabs, ExpandedParticipant, MobileNav, Sheet, TheatreRail } from './room/TheatreChrome'
 import { loadViewMode, saveViewMode, type ViewMode } from '../lib/cinema/viewMode'
 import TopBar from './room/TopBar'
 import MediaStage from './stage/MediaStage'
@@ -170,9 +177,13 @@ export default function RoomView({ init, onExit }: Props) {
   // Lets an invitation opened in another tab say "you're already in this theatre".
   useEffect(() => markRoomOpen(init.creds.roomId), [init.creds.roomId])
 
-  // Keep this seat: a refresh comes straight back into the room.
-  useEffect(() => rememberSeat(init.creds.roomId, snap.displayName), [init.creds.roomId, snap.displayName])
-
+  // Keep the seat fresh while here: closing the app never logs you out, only Leave does.
+  useEffect(() => {
+    const keep = () => rememberSeat(init.creds, snap.displayName)
+    keep()
+    const t = setInterval(keep, 10 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [init.creds, snap.displayName])
 
   // Suggest Cool Mode once when the battery runs low.
   useEffect(() => watchLowBattery(() => setBatteryHint(true)), [])
@@ -270,10 +281,7 @@ export default function RoomView({ init, onExit }: Props) {
 
   const setMediaVolume = useCallback((v: number) => setMediaVolumeState(v), [])
 
-  const ducking = useMemo<DuckingState>(
-    () => ({ ...duckPrefs, active: duckLive.active, gain: duckLive.gain }),
-    [duckPrefs, duckLive],
-  )
+  const ducking = useMemo<DuckingState>(() => ({ ...duckPrefs, active: duckLive.active, gain: duckLive.gain }), [duckPrefs, duckLive])
   const setDucking = useCallback((patch: Partial<Pick<DuckingState, 'enabled' | 'includeSelf'>>) => {
     setDuckPrefs((prev) => {
       const next = { ...prev, ...patch }
@@ -294,7 +302,9 @@ export default function RoomView({ init, onExit }: Props) {
     return true
   }, [])
 
-  const othersCount = snap.chat.filter((m) => m.senderId !== snap.selfId && m.senderId !== 'system' && !snap.formerSelfIds.includes(m.senderId)).length
+  const othersCount = snap.chat.filter(
+    (m) => m.senderId !== snap.selfId && m.senderId !== 'system' && !snap.formerSelfIds.includes(m.senderId),
+  ).length
   const unread = chatOpen ? 0 : Math.max(0, othersCount - seenCount)
 
   const toggleChat = useCallback(() => {
@@ -355,6 +365,8 @@ export default function RoomView({ init, onExit }: Props) {
   /** Real fullscreen when the browser allows it, otherwise fill the whole window. */
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) {
+      // Let the phone turn back upright when leaving the movie.
+      ;(screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.()
       void document.exitFullscreen().catch(() => {})
       return
     }
@@ -513,6 +525,7 @@ export default function RoomView({ init, onExit }: Props) {
           key={immersive ? 'cinema' : 'theatre'}
           compact={!isDesktop}
           startMinimized={immersive && viewMode === 'cinema'}
+          topInset={immersive ? 60 : 0}
           onOpenPanel={isDesktop && !fullscreen ? () => setPeopleOpen(true) : undefined}
         />
       )}
@@ -579,7 +592,7 @@ export default function RoomView({ init, onExit }: Props) {
                 className={
                   immersive
                     ? 'absolute inset-x-0 top-16 z-[45] mx-auto w-[min(980px,calc(100%-2rem))] overflow-hidden rounded-2xl border border-gold/20 shadow-2xl animate-fade-in'
-                    : 'relative z-10 mx-4 mt-3 overflow-hidden rounded-2xl border border-gold/15'
+                    : 'relative z-10 mx-4 mt-3 overflow-hidden rounded-2xl border border-gold/15 animate-expand'
                 }
               >
                 <UniversalMediaBar ref={mediaBarRef} />
@@ -666,7 +679,7 @@ export default function RoomView({ init, onExit }: Props) {
             />
             {!isDesktop && immersive && (
               <button
-                className={`glass absolute top-16 right-3 z-[44] flex h-10 w-10 items-center justify-center rounded-full text-cream transition-opacity ${barVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+                className={`glass absolute top-16 left-1/2 z-[44] flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full text-cream transition-opacity ${barVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
                 onClick={() => setMoreOpen(true)}
                 aria-label="More controls"
               >
@@ -732,7 +745,12 @@ export default function RoomView({ init, onExit }: Props) {
             >
               <div className="flex items-center justify-between px-3 pt-3">
                 <span className="font-display text-lg text-cream">People · {peopleCount}</span>
-                <button className="rounded-full p-1.5 text-cream/70 hover:bg-white/10 hover:text-cream" onClick={togglePeople} aria-label="Hide people" title="Hide people (P)">
+                <button
+                  className="rounded-full p-1.5 text-cream/70 hover:bg-white/10 hover:text-cream"
+                  onClick={togglePeople}
+                  aria-label="Hide people"
+                  title="Hide people (P)"
+                >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
@@ -743,7 +761,10 @@ export default function RoomView({ init, onExit }: Props) {
           )}
 
           {dockChat && (
-            <aside aria-label="Chat" className="relative z-20 flex w-72 shrink-0 flex-col border-l border-gold/10 bg-panel/70 backdrop-blur-xl animate-slide-in xl:w-80">
+            <aside
+              aria-label="Chat"
+              className="relative z-20 flex w-72 shrink-0 flex-col border-l border-gold/10 bg-panel/70 backdrop-blur-xl animate-slide-in xl:w-80"
+            >
               <button
                 className="glass absolute top-1/2 -left-3.5 z-40 flex h-12 w-7 -translate-y-1/2 items-center justify-center rounded-l-xl text-slate-300 hover:bg-white/10 hover:text-white"
                 onClick={toggleChat}
@@ -780,9 +801,7 @@ export default function RoomView({ init, onExit }: Props) {
         )}
         {!isDesktop && mediaOpen && (
           <Sheet title="Media" onClose={() => setMediaOpen(false)}>
-            <div className="px-1">
-              <UniversalMediaBar ref={mediaBarRef} />
-            </div>
+            <UniversalMediaBar ref={mediaBarRef} variant="sheet" onDone={() => setMediaOpen(false)} />
           </Sheet>
         )}
         {!isDesktop && moreOpen && (
@@ -801,15 +820,6 @@ export default function RoomView({ init, onExit }: Props) {
                 onToggleFullscreen={toggleFullscreen}
                 isDesktop={false}
               />
-              <button
-                className="btn-ghost w-full"
-                onClick={() => {
-                  setMoreOpen(false)
-                  setMediaOpen(true)
-                }}
-              >
-                <FileVideo className="h-4 w-4 text-gold" /> Media · movie, music, links, sharing
-              </button>
               {snap.source?.kind === 'local-video' && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -836,7 +846,13 @@ export default function RoomView({ init, onExit }: Props) {
               )}
               {snap.source && <RemoveFromTheatre wide />}
               {snap.source && (
-                <button className="btn-ghost w-full" onClick={() => { toggleCinemaView(); setMoreOpen(false) }}>
+                <button
+                  className="btn-ghost w-full"
+                  onClick={() => {
+                    toggleCinemaView()
+                    setMoreOpen(false)
+                  }}
+                >
                   <Clapperboard className="h-4 w-4 text-gold" /> {immersive ? 'Show the theatre' : 'Cinema view'}
                 </button>
               )}
@@ -847,7 +863,13 @@ export default function RoomView({ init, onExit }: Props) {
                 <MoodSelector value={mood} onChange={setMood} variant="compact" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <button className="btn-ghost" onClick={() => { setMoreOpen(false); openSettings() }}>
+                <button
+                  className="btn-ghost"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    openSettings()
+                  }}
+                >
                   <Settings className="h-4 w-4" /> Network
                 </button>
                 <button
@@ -920,10 +942,11 @@ export default function RoomView({ init, onExit }: Props) {
         {settingsOpen && <NetworkSettingsModal inRoom focusRelay={snap.diagnostics.natBlocked} onClose={() => setSettingsOpen(false)} />}
 
         {toastMsg && (
-          <div className="pointer-events-none fixed bottom-20 left-1/2 z-[90] -translate-x-1/2 animate-fade-in">
-            <div className="glass rounded-full px-4 py-2 text-sm text-slate-100 shadow-2xl">{toastMsg.text}</div>
+          <div className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+4rem)] left-1/2 z-[90] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-fade-in lg:top-auto lg:bottom-20">
+            <div className="glass rounded-2xl px-4 py-2.5 text-center text-sm text-slate-100 shadow-2xl">{toastMsg.text}</div>
           </div>
         )}
+        <CastSetupHost />
       </div>
     </RoomContext.Provider>
   )

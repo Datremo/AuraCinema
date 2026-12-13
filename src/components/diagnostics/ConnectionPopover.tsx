@@ -42,14 +42,19 @@ export default function ConnectionPopover() {
 
   return (
     <div className="relative" ref={ref}>
-      <button className={`pill hover:bg-white/10 ${summary.tone}`} onClick={() => setOpen((v) => !v)} title="Connection diagnostics">
+      <button
+        className={`pill min-h-10 min-w-10 justify-center hover:bg-white/10 sm:min-h-0 sm:min-w-0 ${summary.tone}`}
+        onClick={() => setOpen((v) => !v)}
+        title="Connection diagnostics"
+        aria-label={`Connection: ${summary.text}`}
+      >
         <span className={`h-2 w-2 rounded-full ${summary.dot}`} />
         <span className="hidden sm:inline">{summary.text}</span>
         <Activity className="h-3.5 w-3.5 sm:hidden" />
       </button>
 
       {open && (
-        <div className="glass absolute top-full right-0 z-[70] mt-2 w-[min(92vw,360px)] rounded-2xl p-4 text-xs shadow-2xl animate-fade-in">
+        <div className="glass absolute top-full right-0 z-[70] mt-2 w-[min(92vw,360px)] origin-top-right rounded-2xl p-4 text-xs shadow-2xl animate-pop-in">
           <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
             <Activity className="h-4 w-4 text-cyan-300" /> Connection diagnostics
           </h4>

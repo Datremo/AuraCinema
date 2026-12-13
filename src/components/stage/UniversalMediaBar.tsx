@@ -5,11 +5,16 @@ import { useRoomContext } from '../../hooks/useRoomContext'
 import { bucketFiles, detectSource } from '../../lib/media/sourceDetect'
 import { formatTime } from '../../lib/util'
 import BroadcastControls from './BroadcastControls'
+import PhoneScreenShare from './PhoneScreenShare'
 
 export type MediaBarHandle = { focusLink: () => void }
 
 /** One bar for everything: drop/pick a file, paste a YouTube / .mp4 / .m3u8 / website link. */
-const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(_props, ref) {
+/** `sheet`: the phone's Media tab — every way to share, spelled out, then what's playing now. */
+const UniversalMediaBar = forwardRef<MediaBarHandle, { variant?: 'bar' | 'sheet'; onDone?: () => void }>(function UniversalMediaBar(
+  { variant = 'bar', onDone },
+  ref,
+) {
   const { ctl, snap, sendSubtitle, toast } = useRoomContext()
   const [link, setLink] = useState('')
   const [hint, setHint] = useState<string | null>(null)
@@ -59,6 +64,151 @@ const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(
     } else toast('Load something first')
   }
 
+  const fileInputs = (
+    <>
+      <input
+        ref={movieRef}
+        type="file"
+        accept="video/*,.mkv,.mp4,.webm,.mov,.m4v"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) {
+            ctl.loadLocalVideo(f)
+            onDone?.()
+          }
+          e.target.value = ''
+        }}
+      />
+      <input
+        ref={musicRef}
+        type="file"
+        multiple
+        accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus"
+        className="hidden"
+        onChange={(e) => {
+          const files = bucketFiles(Array.from(e.target.files ?? [])).audios
+          if (files.length) {
+            ctl.loadMusicFiles(files)
+            onDone?.()
+          }
+          e.target.value = ''
+        }}
+      />
+      <input
+        ref={subRef}
+        type="file"
+        accept=".srt,.vtt,.ass,.ssa,.ttml"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f && !sendSubtitle(f)) toast('Load a local movie first.')
+          e.target.value = ''
+        }}
+      />
+    </>
+  )
+
+  if (variant === 'sheet') {
+    const row =
+      'press flex w-full items-center gap-3.5 rounded-2xl border border-white/8 bg-white/[0.03] px-3.5 py-3 text-left transition active:bg-white/[0.07]'
+    const icon = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/10 text-gold'
+    return (
+      <div className="flex flex-col gap-2.5 px-2 pb-2">
+        <p className="px-1 text-[11px] font-medium tracking-[0.16em] text-muted uppercase">Add to the screen</p>
+        <button className={row} onClick={() => movieRef.current?.click()} data-haptic="select">
+          <span className={icon}>
+            <FileVideo className="h-5 w-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[15px] font-medium text-cream">Movie from this device</span>
+            <span className="block text-[12px] text-muted">MKV, MP4, MOV… Friends stream it from you, or play their own copy in sync.</span>
+          </span>
+        </button>
+        <button className={row} onClick={() => musicRef.current?.click()} data-haptic="select">
+          <span className={icon}>
+            <Music2 className="h-5 w-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[15px] font-medium text-cream">Music</span>
+            <span className="block text-[12px] text-muted">Queue songs and host a listening party.</span>
+          </span>
+        </button>
+        <div className={`${row} flex-col !items-stretch gap-2.5`}>
+          <span className="flex items-center gap-3.5">
+            <span className={icon}>
+              <Link2 className="h-5 w-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[15px] font-medium text-cream">{musicMode ? 'Add a YouTube song' : 'Paste a link'}</span>
+              <span className="block text-[12px] text-muted">YouTube videos & playlists, or a direct .mp4 / .m3u8 link. Plays in sync.</span>
+            </span>
+          </span>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!link.trim()) return
+              submit()
+              if (detectSource(link).kind !== 'invalid') onDone?.()
+            }}
+          >
+            <input
+              ref={inputRef}
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              placeholder="https://…"
+              className="field min-w-0 flex-1 py-2.5 text-[16px]"
+              inputMode="url"
+              autoComplete="off"
+            />
+            <button type="submit" className="btn-primary px-4" disabled={!link.trim()}>
+              {musicMode ? 'Queue' : 'Play'}
+            </button>
+          </form>
+          {hint && <span className="text-[12px] text-amber-300/90">{hint}</span>}
+        </div>
+        <PhoneScreenShare variant="row" onDone={() => onDone?.()} onPickMovie={(f) => ctl.loadLocalVideo(f)} />
+
+        {source && (
+          <>
+            <p className="mt-3 px-1 text-[11px] font-medium tracking-[0.16em] text-muted uppercase">Playing now</p>
+            <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-3">
+              <div className="flex min-h-5 flex-wrap items-center gap-2 text-[13px]">
+                <NowShowing />
+                <FileMatchBadge />
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {source.kind === 'local-video' && source.file && (
+                  <button className="btn-ghost justify-center py-2.5 text-[13px]" onClick={() => subRef.current?.click()}>
+                    <Subtitles className="h-4 w-4" /> Add subtitles
+                  </button>
+                )}
+                <button
+                  className={`btn-ghost justify-center py-2.5 text-[13px] ${snap.sync.countdownEnabled ? 'text-cyan-200' : ''}`}
+                  onClick={() => ctl.sync.setCountdownEnabled(!snap.sync.countdownEnabled)}
+                >
+                  <Timer className="h-4 w-4" /> 3-2-1 countdown {snap.sync.countdownEnabled ? 'on' : 'off'}
+                </button>
+                <button className="btn-ghost justify-center py-2.5 text-[13px]" onClick={bookmark}>
+                  {saved ? <BookmarkCheck className="h-4 w-4 text-emerald-300" /> : <Bookmark className="h-4 w-4" />} Save my spot
+                </button>
+                <button className="btn-ghost justify-center py-2.5 text-[13px] text-slate-300" onClick={() => ctl.clearSource()}>
+                  <X className="h-4 w-4" /> Close (only me)
+                </button>
+              </div>
+              <div className="mt-2">
+                <RemoveFromTheatre wide />
+              </div>
+            </div>
+            <BroadcastControls />
+          </>
+        )}
+        {fileInputs}
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-2 border-b border-white/5 bg-obsidian/80 px-3 py-2 sm:px-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -85,14 +235,19 @@ const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(
         </form>
 
         <div className="flex items-center gap-1.5">
-          <button className="btn-ghost px-2.5 py-2" onClick={() => movieRef.current?.click()} title="Open a local movie">
-            <FileVideo className="h-4 w-4 text-cyan-300" />
-            <span className="hidden md:inline">Movie</span>
-          </button>
-          <button className="btn-ghost px-2.5 py-2" onClick={() => musicRef.current?.click()} title="Add local music">
-            <Music2 className="h-4 w-4 text-indigo-300" />
-            <span className="hidden md:inline">Music</span>
-          </button>
+          {/* With nothing playing, the screen itself offers Movie / Music; here they switch what's on. */}
+          {source && (
+            <>
+              <button className="btn-ghost px-2.5 py-2" onClick={() => movieRef.current?.click()} title="Open a local movie">
+                <FileVideo className="h-4 w-4 text-cyan-300" />
+                <span className="hidden md:inline">Movie</span>
+              </button>
+              <button className="btn-ghost px-2.5 py-2" onClick={() => musicRef.current?.click()} title="Add local music">
+                <Music2 className="h-4 w-4 text-indigo-300" />
+                <span className="hidden md:inline">Music</span>
+              </button>
+            </>
+          )}
           {source?.kind === 'local-video' && source.file && (
             <button className="btn-ghost px-2.5 py-2" onClick={() => subRef.current?.click()} title="Add .srt/.vtt subtitles">
               <Subtitles className="h-4 w-4" />
@@ -112,7 +267,12 @@ const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(
             <span className="hidden lg:inline">Bookmark</span>
           </button>
           {source && (
-            <button className="btn-ghost px-2.5 py-2 text-slate-400" onClick={() => ctl.clearSource()} title="Close media (only for me)" aria-label="Close media for me">
+            <button
+              className="btn-ghost px-2.5 py-2 text-slate-400"
+              onClick={() => ctl.clearSource()}
+              title="Close media (only for me)"
+              aria-label="Close media for me"
+            >
               <X className="h-4 w-4" />
             </button>
           )}
@@ -128,40 +288,7 @@ const UniversalMediaBar = forwardRef<MediaBarHandle>(function UniversalMediaBar(
         {hint && <span className="text-amber-300/90">{hint}</span>}
       </div>
 
-      <input
-        ref={movieRef}
-        type="file"
-        accept="video/*,.mkv,.mp4,.webm,.mov,.m4v"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) ctl.loadLocalVideo(f)
-          e.target.value = ''
-        }}
-      />
-      <input
-        ref={musicRef}
-        type="file"
-        multiple
-        accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus"
-        className="hidden"
-        onChange={(e) => {
-          const files = bucketFiles(Array.from(e.target.files ?? [])).audios
-          if (files.length) ctl.loadMusicFiles(files)
-          e.target.value = ''
-        }}
-      />
-      <input
-        ref={subRef}
-        type="file"
-        accept=".srt,.vtt,.ass,.ssa,.ttml"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f && !sendSubtitle(f)) toast('Load a local movie first.')
-          e.target.value = ''
-        }}
-      />
+      {fileInputs}
     </div>
   )
 })

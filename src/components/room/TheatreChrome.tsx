@@ -1,17 +1,4 @@
-import {
-  Clapperboard,
-  FileVideo,
-  Link2,
-  MessageSquare,
-  MoreHorizontal,
-  Music2,
-  Pause,
-  Play,
-  Sparkles,
-  Users,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Clapperboard, Link2, MessageSquare, MoreHorizontal, Pause, Play, Sparkles, Users, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParticipants } from '../../hooks/useParticipants'
 import { useRoomContext } from '../../hooks/useRoomContext'
@@ -105,10 +92,7 @@ export function TheatreRail(p: RailProps) {
       className="relative flex w-[78px] shrink-0 flex-col items-center gap-1 rounded-[22px] border border-gold/15 bg-[#120b0c]/80 p-1.5 shadow-[0_20px_40px_-20px_rgb(0_0_0/0.9)] backdrop-blur-xl"
     >
       <RailButton icon={Link2} label="Media" onClick={p.onMedia} active={p.mediaActive} title="Media station: links, cast, sharing mode" />
-      <RailButton icon={FileVideo} label="Movie" onClick={p.onMovie} title="Open a local movie" />
-      <RailButton icon={Music2} label="Music" onClick={p.onMusic} title="Add local music" />
-      <span className="my-1 h-px w-8 bg-gold/15" />
-      <RailButton icon={Users} label="People" onClick={p.onPeople} active={p.peopleOpen} title="People (P)" />
+      {/* Movie / Music live in the media bar and on the empty screen; People in the top bar. One place each. */}
       <RailButton icon={MessageSquare} label="Chat" onClick={p.onChat} active={p.chatOpen} badge={p.unread} title="Chat (C)" />
       <span className="my-1 h-px w-8 bg-gold/15" />
       <RailButton icon={Clapperboard} label="Layout" onClick={() => setMenu(menu === 'layout' ? null : 'layout')} active={menu === 'layout'} />
@@ -131,7 +115,11 @@ export function TheatreRail(p: RailProps) {
 
 function Flyout({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="glass absolute top-1/2 left-full z-[70] ml-3 w-[22rem] -translate-y-1/2 rounded-2xl p-3 shadow-2xl animate-fade-in" role="dialog" aria-label={title}>
+    <div
+      className="glass absolute top-1/2 left-full z-[70] ml-3 w-[22rem] -translate-y-1/2 rounded-2xl p-3 shadow-2xl animate-fade-in"
+      role="dialog"
+      aria-label={title}
+    >
       <p className="eyebrow mb-2">{title}</p>
       {children}
     </div>
@@ -228,7 +216,12 @@ export function ExpandedParticipant({ id, onClose }: { id: string; onClose: () =
   }, [p, onClose])
   if (!p) return null
   return (
-    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-label={`${p.name} camera`} onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-label={`${p.name} camera`}
+      onClick={onClose}
+    >
       <div className="relative w-full max-w-4xl" onClick={(e) => e.stopPropagation()}>
         <VideoTile
           stream={p.stream}
@@ -264,9 +257,9 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   }, [onClose])
   return (
     <div className="fixed inset-0 z-[62] flex flex-col justify-end" role="dialog" aria-label={title}>
-      <button className="absolute inset-0 bg-black/30" onClick={onClose} aria-label={`Close ${title}`} />
-      <div className="safe-pb relative max-h-[80svh] overflow-y-auto rounded-t-3xl border-t border-gold/20 bg-panel/95 pb-3 shadow-[0_-20px_50px_-20px_rgb(0_0_0/0.9)] backdrop-blur-2xl animate-sheet-up">
-        <div className="sticky top-0 z-10 flex items-center justify-between bg-panel/95 px-4 pt-2 pb-2">
+      <button className="absolute inset-0 bg-black/55" onClick={onClose} aria-label={`Close ${title}`} />
+      <div className="safe-pb relative max-h-[80svh] overflow-y-auto rounded-t-3xl border-t border-gold/20 bg-[#100b0d] pb-3 shadow-[0_-20px_50px_-20px_rgb(0_0_0/0.9)] backdrop-blur-2xl animate-sheet-up">
+        <div className="sticky top-0 z-10 flex items-center justify-between bg-[#100b0d] px-4 pt-2 pb-2">
           <span className="font-display text-xl text-cream">{title}</span>
           <button className="rounded-full p-2 text-cream/75 hover:bg-white/10" onClick={onClose} aria-label={`Close ${title}`}>
             <X className="h-5 w-5" />
@@ -298,7 +291,10 @@ export function MobileNav({
   const canPlay = !!snap.loadedMedia
   const item = 'relative flex flex-1 flex-col items-center gap-1 py-1.5 text-[11px] text-cream/80 active:text-gold-bright'
   return (
-    <nav aria-label="Theatre" className="safe-pb relative z-30 mx-2 mb-2 flex items-center rounded-[26px] border border-gold/15 bg-[#120b0c]/90 px-1 pt-1.5 backdrop-blur-xl">
+    <nav
+      aria-label="Theatre"
+      className="safe-pb relative z-30 mx-2 mb-2 flex items-center rounded-[26px] border border-gold/15 bg-[#120b0c]/90 px-1 pt-1.5 backdrop-blur-xl"
+    >
       <button className={item} onClick={onChat} aria-label={unread ? `Chat (${unread} new)` : 'Chat'}>
         <MessageSquare className="h-5 w-5" strokeWidth={1.6} /> Chat
         {unread > 0 && (

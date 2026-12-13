@@ -9,6 +9,7 @@ import { buildTicketLink, recallInviteMeta } from '../../lib/p2p/inviteMeta'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import CinemaTicket, { type TicketDetails } from './CinemaTicket'
 import InvitationActions from './InvitationActions'
+import FitToScreen from '../ui/FitToScreen'
 
 /** In-room invitation: the same live ticket, with the current seat count. */
 export default function RoomTicketModal({ online, onClose }: { online: number; onClose: () => void }) {
@@ -50,14 +51,18 @@ export default function RoomTicketModal({ online, onClose }: { online: number; o
       </button>
       <div className="safe-px pointer-events-none relative flex min-h-full items-center justify-center pt-[calc(env(safe-area-inset-top)+4rem)] pb-8 sm:p-10">
         <div className={`pointer-events-auto w-full animate-fade-in ${horizontal ? 'max-w-[66rem]' : 'max-w-[26rem]'}`}>
-          <CinemaTicket {...details} orientation={horizontal ? 'horizontal' : 'vertical'} qrRef={qrRef} />
-          <div className="mt-5">
-            <InvitationActions details={details} qrRef={qrRef} />
-          </div>
-          <p className="mt-4 text-center text-[12px] leading-relaxed text-cream/60">
-            Valid while this theatre is open · fingerprint <span className="text-base tracking-widest text-cream">{snap.fingerprint.join(' ')}</span> — friends
-            should see the same. The key lives only in the link’s #fragment, never on a server.
-          </p>
+          {/* One frame on desktop; on phones it shrinks a little, then scrolls. */}
+          <FitToScreen availableHeight={() => window.innerHeight - (horizontal ? 80 : 84)} minScale={horizontal ? 0.55 : 0.8}>
+            <CinemaTicket {...details} orientation={horizontal ? 'horizontal' : 'vertical'} qrRef={qrRef} />
+            <div className="mt-5">
+              <InvitationActions details={details} qrRef={qrRef} />
+            </div>
+            <p className="mt-4 text-center text-[12px] leading-relaxed text-cream/60">
+              Valid while this theatre is open · fingerprint{' '}
+              <span className="text-base tracking-widest text-cream">{snap.fingerprint.join(' ')}</span> — friends should see the same. The key lives
+              only in the link’s #fragment, never on a server.
+            </p>
+          </FitToScreen>
         </div>
       </div>
     </div>,

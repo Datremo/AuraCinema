@@ -157,7 +157,7 @@ export default function NetworkSettingsModal({ onClose, inRoom, focusRelay }: Pr
           </button>
 
           {open && (
-            <div className="space-y-4 border-t border-white/10 px-4 py-4 text-sm">
+            <div className="space-y-4 border-t border-white/10 px-4 py-4 text-sm animate-expand">
               <p className="text-xs leading-relaxed text-slate-400">
                 By default friends connect directly using 2 public STUN servers. Strict mobile carriers (CGNAT) can block that — a TURN
                 relay you own (coturn, Cloudflare Calls, Metered…) fixes it. Media relayed through TURN stays end-to-end encrypted

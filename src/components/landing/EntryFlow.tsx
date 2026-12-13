@@ -13,6 +13,7 @@ import {
   MicOff,
   Music2,
   Play,
+  ScanLine,
   Trash2,
   Users,
   Video,
@@ -30,6 +31,8 @@ import { buildTicketLink, rememberInviteMeta } from '../../lib/p2p/inviteMeta'
 import { AppConfig } from '../../config/appConfig'
 import CinemaTicket, { type TicketDetails } from '../invite/CinemaTicket'
 import InvitationActions from '../invite/InvitationActions'
+import QrScanner from '../invite/QrScanner'
+import FitToScreen from '../ui/FitToScreen'
 import { removeBookmark, type Bookmark } from '../../lib/storage/bookmarks'
 import { formatTime } from '../../lib/util'
 import VideoTile from '../call/VideoTile'
@@ -108,7 +111,7 @@ export default function EntryFlow({ step, setStep, entry, invite, mood, setMood,
   const bg = step === 'join' ? '/assets/auracinema/mobile/theatre.webp' : '/assets/auracinema/mobile/ambient.webp'
 
   const body = (
-    <>
+    <div key={step ?? 'none'} className="animate-step-in">
       {step === 'choose' && <Choose setStep={setStep} headingRef={headingRef} />}
       {step === 'create' && (
         <Create
@@ -123,17 +126,27 @@ export default function EntryFlow({ step, setStep, entry, invite, mood, setMood,
         />
       )}
       {step === 'invite' && creds && (
-        <Invite headingRef={headingRef} creds={creds} theatreName={theatreName} entry={entry} mood={mood} onRevoke={() => setCreds(createRoomCredentials())} desktop={desktop} />
+        <Invite
+          headingRef={headingRef}
+          creds={creds}
+          theatreName={theatreName}
+          entry={entry}
+          mood={mood}
+          onRevoke={() => setCreds(createRoomCredentials())}
+          desktop={desktop}
+        />
       )}
       {step === 'join' && <Join headingRef={headingRef} entry={entry} invite={invite} />}
-    </>
+    </div>
   )
 
   if (desktop) {
     return (
       <div className="fixed inset-0 z-[80] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-label="Enter AuraCinema">
         <div className="absolute inset-0 bg-[#07050a]/70 backdrop-blur-md animate-fade-in" onClick={() => !entry.busy && setStep(null)} />
-        <div className={`cine-glass relative max-h-[min(94dvh,900px)] w-full ${step === 'invite' ? 'max-w-[64rem]' : 'max-w-[30rem]'} overflow-y-auto rounded-[28px] p-7 shadow-[0_40px_120px_-30px_rgb(0_0_0/0.9)] scrollbar-thin animate-fade-in`}>
+        <div
+          className={`cine-glass relative max-h-[min(94dvh,900px)] w-full ${step === 'invite' ? 'max-w-[64rem]' : 'max-w-[30rem]'} overflow-y-auto rounded-[28px] p-7 shadow-[0_40px_120px_-30px_rgb(0_0_0/0.9)] scrollbar-thin animate-fade-in`}
+        >
           <div className="pointer-events-none absolute inset-x-10 -top-px h-px bg-[linear-gradient(90deg,transparent,rgb(244_210_131/0.7),transparent)]" />
           <div className="mb-5 flex items-center justify-between">
             {step === 'invite' ? (
@@ -161,7 +174,12 @@ export default function EntryFlow({ step, setStep, entry, invite, mood, setMood,
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex flex-col overflow-y-auto bg-cinema-black animate-fade-in" role="dialog" aria-modal="true" aria-label="Enter AuraCinema">
+    <div
+      className="fixed inset-0 z-[80] flex flex-col overflow-y-auto bg-cinema-black animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Enter AuraCinema"
+    >
       <img src={bg} alt="" className="pointer-events-none fixed inset-0 h-full w-full object-cover opacity-55" />
       <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(180deg,rgb(7_5_10/0.6),rgb(7_5_10/0.82)_45%,rgb(7_5_10/0.55))]" />
       <header className="safe-pt safe-px relative flex items-center justify-between pb-2">
@@ -214,7 +232,19 @@ function Choose({ setStep, headingRef }: { setStep: (s: EntryStep) => void; head
   )
 }
 
-function ChoiceCard({ icon, title, text, gold, onClick }: { icon: React.ReactNode; title: string; text: string; gold?: boolean; onClick: () => void }) {
+function ChoiceCard({
+  icon,
+  title,
+  text,
+  gold,
+  onClick,
+}: {
+  icon: React.ReactNode
+  title: string
+  text: string
+  gold?: boolean
+  onClick: () => void
+}) {
   return (
     <button
       onClick={onClick}
@@ -332,7 +362,12 @@ function Create({
                     {b.durationSec ? ` / ${formatTime(b.durationSec)}` : ''}
                   </p>
                 </div>
-                <button type="button" className="cine-focus pill border-gold/30 text-cream hover:bg-gold/10" disabled={entry.busy} onClick={() => resume(b)}>
+                <button
+                  type="button"
+                  className="cine-focus pill border-gold/30 text-cream hover:bg-gold/10"
+                  disabled={entry.busy}
+                  onClick={() => resume(b)}
+                >
                   <Play className="h-3 w-3" /> Resume
                 </button>
                 <button
@@ -368,7 +403,12 @@ function Field({ label, icon, children }: { label: string; icon: React.ReactNode
 function DevicePanel({ entry, open, setOpen }: { entry: RoomEntry; open: boolean; setOpen: (v: boolean) => void }) {
   return (
     <div className="rounded-2xl border border-gold/15 bg-black/25">
-      <button type="button" className="cine-focus flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button
+        type="button"
+        className="cine-focus flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
         <span className="flex gap-1.5 text-muted">
           {entry.camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4 text-rose-300" />}
           {entry.micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4 text-rose-300" />}
@@ -379,7 +419,7 @@ function DevicePanel({ entry, open, setOpen }: { entry: RoomEntry; open: boolean
         <ChevronDown className={`h-4 w-4 text-muted transition ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="px-4 pb-4">
+        <div className="px-4 pb-4 animate-expand">
           <div className="relative aspect-video overflow-hidden rounded-xl border border-white/10 bg-black/50">
             {entry.preview ? (
               <VideoTile
@@ -405,10 +445,22 @@ function DevicePanel({ entry, open, setOpen }: { entry: RoomEntry; open: boolean
             )}
           </div>
           <div className="mt-3 flex gap-2">
-            <button type="button" className={`icon-btn cine-focus ${entry.micOn ? '' : 'icon-btn-off'}`} onClick={() => void entry.toggleMic()} aria-label={entry.micOn ? 'Turn microphone off' : 'Turn microphone on'} aria-pressed={entry.micOn}>
+            <button
+              type="button"
+              className={`icon-btn cine-focus ${entry.micOn ? '' : 'icon-btn-off'}`}
+              onClick={() => void entry.toggleMic()}
+              aria-label={entry.micOn ? 'Turn microphone off' : 'Turn microphone on'}
+              aria-pressed={entry.micOn}
+            >
               {entry.micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
             </button>
-            <button type="button" className={`icon-btn cine-focus ${entry.camOn ? '' : 'icon-btn-off'}`} onClick={() => void entry.toggleCam()} aria-label={entry.camOn ? 'Turn camera off' : 'Turn camera on'} aria-pressed={entry.camOn}>
+            <button
+              type="button"
+              className={`icon-btn cine-focus ${entry.camOn ? '' : 'icon-btn-off'}`}
+              onClick={() => void entry.toggleCam()}
+              aria-label={entry.camOn ? 'Turn camera off' : 'Turn camera on'}
+              aria-pressed={entry.camOn}
+            >
               {entry.camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
             </button>
             <p className="self-center text-[11px] leading-snug text-muted/80">You can change these any time inside the theatre.</p>
@@ -469,13 +521,24 @@ function Invite({
   }, [creds])
 
   return (
-    <div>
+    // Desktop: the whole ticket screen in one frame (the panel is at most 94% of the window, minus its padding).
+    // Phones: shrinks a little to fit more on screen, then scrolls.
+    <FitToScreen
+      availableHeight={() => (desktop ? Math.min(window.innerHeight * 0.94, 900) - 120 : window.innerHeight - 24)}
+      minScale={desktop ? 0.55 : 0.8}
+    >
       <h2 ref={headingRef} tabIndex={-1} className="font-display text-center text-[2.1rem] leading-tight font-semibold text-cream outline-none">
         Your Theatre Is Ready
       </h2>
       <p className="mx-auto mt-1 max-w-md text-center text-[15px] text-muted">Here’s your golden ticket — send it to the people you want inside.</p>
 
-      <CinemaTicket key={creds.roomId} {...details} orientation={desktop ? 'horizontal' : 'vertical'} qrRef={qrRef} className="mt-6 animate-fade-in" />
+      <CinemaTicket
+        key={creds.roomId}
+        {...details}
+        orientation={desktop ? 'horizontal' : 'vertical'}
+        qrRef={qrRef}
+        className="mt-6 animate-fade-in"
+      />
 
       <div className="mt-6">
         <InvitationActions details={details} qrRef={qrRef} onRevoke={onRevoke} />
@@ -490,8 +553,9 @@ function Invite({
           Ready · valid while your theatre is open · up to {AppConfig.maxUsers} seats
         </p>
         <p className="mt-1">
-          Anyone with this link can join while the theatre is open. The key lives only in the link’s #fragment, which never reaches a server — keep it among
-          friends. Friends should see the same fingerprint: <span className="text-base tracking-widest text-cream">{fingerprint.join(' ') || '…'}</span>
+          Anyone with this link can join while the theatre is open. The key lives only in the link’s #fragment, which never reaches a server — keep it
+          among friends. Friends should see the same fingerprint:{' '}
+          <span className="text-base tracking-widest text-cream">{fingerprint.join(' ') || '…'}</span>
         </p>
       </div>
 
@@ -499,30 +563,43 @@ function Invite({
         <button
           className="btn-gold cine-focus mt-5 w-full py-3.5 text-base"
           disabled={entry.busy}
-      data-haptic="success"
+          data-haptic="success"
           onClick={() => {
             rememberInviteMeta(creds.roomId, meta)
             void entry.go(creds)
           }}
         >
-          {entry.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5" />} {entry.busy ? 'Opening the theatre…' : 'Enter Theatre'}
+          {entry.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Play className="h-5 w-5" />}{' '}
+          {entry.busy ? 'Opening the theatre…' : 'Enter Theatre'}
         </button>
         {/* Space is always reserved, so the browser's permission prompt never shifts the layout. */}
-        <p className={`mt-2 min-h-[1rem] text-center text-xs text-muted transition-opacity ${entry.busy ? 'opacity-100' : 'opacity-0'}`} aria-live="polite">
+        <p
+          className={`mt-2 min-h-[1rem] text-center text-xs text-muted transition-opacity ${entry.busy ? 'opacity-100' : 'opacity-0'}`}
+          aria-live="polite"
+        >
           {entry.busy ? 'Allow camera & microphone if your browser asks.' : ''}
         </p>
       </div>
-    </div>
+    </FitToScreen>
   )
 }
 
 // ───────────── Screen 04B · Join ─────────────
 
-function Join({ headingRef, entry, invite }: { headingRef: React.RefObject<HTMLHeadingElement | null>; entry: RoomEntry; invite: RoomCredentials | null }) {
+function Join({
+  headingRef,
+  entry,
+  invite,
+}: {
+  headingRef: React.RefObject<HTMLHeadingElement | null>
+  entry: RoomEntry
+  invite: RoomCredentials | null
+}) {
   const [devicesOpen, setDevicesOpen] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [fingerprint, setFingerprint] = useState<string[]>([])
+  const [scanning, setScanning] = useState(false)
   const parsed = invite ?? (text.trim() ? parseInviteInput(text) : null)
 
   useEffect(() => {
@@ -587,6 +664,19 @@ function Join({ headingRef, entry, invite }: { headingRef: React.RefObject<HTMLH
                 aria-describedby={error ? 'join-error' : 'join-help'}
               />
             </Field>
+            <button type="button" className="btn-ghost w-full justify-center py-2.5 text-sm" onClick={() => setScanning(true)} data-haptic="tap">
+              <ScanLine className="h-4 w-4 text-gold" /> Scan QR code
+            </button>
+            {scanning && (
+              <QrScanner
+                onClose={() => setScanning(false)}
+                onResult={(_creds, raw) => {
+                  setScanning(false)
+                  setText(raw)
+                  setError(null)
+                }}
+              />
+            )}
             {error ? (
               <p id="join-error" role="alert" className="px-2 text-sm text-rose-300">
                 {error}
@@ -615,11 +705,19 @@ function Join({ headingRef, entry, invite }: { headingRef: React.RefObject<HTMLH
         <DevicePanel entry={entry} open={devicesOpen} setOpen={setDevicesOpen} />
       </div>
 
-      <button type="submit" data-haptic="success" className="btn-gold cine-focus mt-6 w-full py-3.5 text-base" disabled={entry.busy || (!invite && !text.trim())}>
+      <button
+        type="submit"
+        data-haptic="success"
+        className="btn-gold cine-focus mt-6 w-full py-3.5 text-base"
+        disabled={entry.busy || (!invite && !text.trim())}
+      >
         {entry.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowRight className="h-5 w-5" />} {entry.busy ? 'Connecting…' : 'Join Theatre'}
       </button>
       {/* Space is always reserved, so the browser's permission prompt never shifts the layout. */}
-      <p className={`mt-2 min-h-[1rem] text-center text-xs text-muted transition-opacity ${entry.busy ? 'opacity-100' : 'opacity-0'}`} aria-live="polite">
+      <p
+        className={`mt-2 min-h-[1rem] text-center text-xs text-muted transition-opacity ${entry.busy ? 'opacity-100' : 'opacity-0'}`}
+        aria-live="polite"
+      >
         {entry.busy ? 'Allow camera & microphone if your browser asks.' : ''}
       </p>
     </form>

@@ -7,7 +7,6 @@ import {
   MicOff,
   Minimize,
   Settings2,
-  SmilePlus,
   SwitchCamera,
   Tv,
   Video,
@@ -15,7 +14,6 @@ import {
   Volume2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AppConfig } from '../../config/appConfig'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { listDevices, type DeviceLists } from '../../lib/call/localMedia'
 import { loadCinemaSound } from '../../lib/call/cinemaAudio'
@@ -32,39 +30,67 @@ type Props = {
   isDesktop: boolean
 }
 
+/** Phones: every control gets a word under it (no guessing what an icon does). */
+function Cap({ on, label, children }: { on: boolean; label: string; children: React.ReactNode }) {
+  if (!on) return <>{children}</>
+  return (
+    <div className="flex flex-col items-center gap-1">
+      {children}
+      <span className="text-[11px] leading-none text-cream/70">{label}</span>
+    </div>
+  )
+}
+
 /** Mic · Camera · Flip · Devices · Media vs Voice volume · Reactions · Chat · Cinema · Fullscreen */
 export default function CallControlsDock(props: Props) {
   const { ctl, snap, mediaVolume, voiceVolume, setMediaVolume, setVoiceVolume, ducking } = useRoomContext()
   const { local } = snap
-  const [showReactions, setShowReactions] = useState(false)
   const [showDevices, setShowDevices] = useState(false)
   const [showMixer, setShowMixer] = useState(false)
   const isTouch = !props.isDesktop
 
   return (
-    <div className="pointer-events-auto flex items-center justify-center gap-1.5 px-2 py-2 sm:gap-2">
-      <button
-        className={`icon-btn ${local.micMuted ? 'icon-btn-off' : ''}`}
-        onClick={() => void ctl.toggleMic()}
-        data-haptic="select"
-        aria-label={local.micMuted ? 'Unmute mic' : 'Mute mic'}
-        title={local.audioError ? `Mic: ${local.audioError}` : local.micMuted ? 'Unmute mic' : 'Mute mic'}
-      >
-        {local.micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-      </button>
-      <button
-        className={`icon-btn ${!local.camEnabled ? 'icon-btn-off' : ''}`}
-        onClick={() => void ctl.toggleCam()}
-        data-haptic="select"
-        aria-label={local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
-        title={local.videoError ? `Camera: ${local.videoError}` : local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
-      >
-        {local.camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
-      </button>
-      {isTouch && (
-        <button className="icon-btn" onClick={() => void ctl.flipCamera()} title="Flip camera" disabled={!local.camEnabled}>
-          <SwitchCamera className="h-4 w-4" />
+    <div
+      className={
+        isTouch
+          ? 'pointer-events-auto grid grid-cols-5 justify-items-center gap-x-1 gap-y-3 px-0 py-2'
+          : 'pointer-events-auto flex items-center justify-center gap-1.5 px-2 py-2 sm:gap-2'
+      }
+    >
+      <Cap on={isTouch} label={local.micMuted ? 'Mic off' : 'Mic on'}>
+        <button
+          className={`icon-btn ${local.micMuted ? 'icon-btn-off' : ''}`}
+          onClick={() => void ctl.toggleMic()}
+          data-haptic="select"
+          aria-label={local.micMuted ? 'Unmute mic' : 'Mute mic'}
+          title={local.audioError ? `Mic: ${local.audioError}` : local.micMuted ? 'Unmute mic' : 'Mute mic'}
+        >
+          {local.micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         </button>
+      </Cap>
+      <Cap on={isTouch} label={local.camEnabled ? 'Camera on' : 'Camera off'}>
+        <button
+          className={`icon-btn ${!local.camEnabled ? 'icon-btn-off' : ''}`}
+          onClick={() => void ctl.toggleCam()}
+          data-haptic="select"
+          aria-label={local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
+          title={local.videoError ? `Camera: ${local.videoError}` : local.camEnabled ? 'Turn camera off' : 'Turn camera on'}
+        >
+          {local.camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+        </button>
+      </Cap>
+      {isTouch && (
+        <Cap on={isTouch} label="Flip">
+          <button
+            className="icon-btn"
+            onClick={() => void ctl.flipCamera()}
+            title="Flip camera"
+            aria-label="Flip camera"
+            disabled={!local.camEnabled}
+          >
+            <SwitchCamera className="h-4 w-4" />
+          </button>
+        </Cap>
       )}
       {!isTouch && (
         <div className="relative">
@@ -76,53 +102,51 @@ export default function CallControlsDock(props: Props) {
       )}
 
       {/* One Sound menu: movie level (also in the player bar) + friends' voices + auto-ducking. */}
-      <div className="relative">
+      <Cap on={isTouch} label="Sound">
+        <div className="relative">
           <button className="icon-btn" onClick={() => setShowMixer((v) => !v)} title="Sound: movie and friends’ voices" aria-label="Sound mixer">
             {ducking.active ? <AudioWaveform className="h-4 w-4 animate-pulse text-cyan-200" /> : <Volume2 className="h-4 w-4" />}
           </button>
           {showMixer && (
             <Popover onClose={() => setShowMixer(false)}>
               <div className="flex flex-col gap-3 p-1">
-                <Slider icon={<Tv className="h-3.5 w-3.5 text-cyan-300" />} label="Movie" hint="Movie, music & YouTube sound — only on your device" value={mediaVolume} onChange={setMediaVolume} wide />
-                <Slider icon={<Volume2 className="h-3.5 w-3.5 text-indigo-300" />} label="Voices" hint="Your friends’ voices on the call — only on your device" value={voiceVolume} onChange={setVoiceVolume} wide />
+                <Slider
+                  icon={<Tv className="h-3.5 w-3.5 text-cyan-300" />}
+                  label="Movie"
+                  hint="Movie, music & YouTube sound — only on your device"
+                  value={mediaVolume}
+                  onChange={setMediaVolume}
+                  wide
+                />
+                <Slider
+                  icon={<Volume2 className="h-3.5 w-3.5 text-indigo-300" />}
+                  label="Voices"
+                  hint="Your friends’ voices on the call — only on your device"
+                  value={voiceVolume}
+                  onChange={setVoiceVolume}
+                  wide
+                />
                 <div className="border-t border-white/10 pt-2">
                   <MixerOptions />
                 </div>
               </div>
             </Popover>
           )}
-      </div>
+        </div>
+      </Cap>
 
-      <div className="relative">
-        <button className="icon-btn" onClick={() => setShowReactions((v) => !v)} title="Reactions">
-          <SmilePlus className="h-4 w-4" />
+      {/* Reactions live on the screen itself (QuickReactions), in every view and in fullscreen. */}
+      {/* Chat lives in the bottom bar (phones) and the side rail (desktop); here only in fullscreen, where those hide. */}
+      {!isTouch && props.fullscreen && (
+        <button className={`icon-btn relative ${props.chatOpen ? 'border-cyan-400/40 text-cyan-200' : ''}`} onClick={props.onToggleChat} title="Chat">
+          <MessageSquare className="h-4 w-4" />
+          {props.unread > 0 && !props.chatOpen && (
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-cyan-400 px-1 text-[10px] font-bold text-slate-950">
+              {props.unread > 9 ? '9+' : props.unread}
+            </span>
+          )}
         </button>
-        {showReactions && (
-          <Popover onClose={() => setShowReactions(false)}>
-            <div className="flex gap-1">
-              {AppConfig.reactions.map((emoji) => (
-                <button
-                  key={emoji}
-                  className="rounded-xl px-2 py-1.5 text-2xl transition hover:scale-125 hover:bg-white/10 active:scale-95"
-                  onClick={() => ctl.sendReaction(emoji)}
-                  data-haptic="tap"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </Popover>
-        )}
-      </div>
-
-      <button className={`icon-btn relative ${props.chatOpen ? 'border-cyan-400/40 text-cyan-200' : ''}`} onClick={props.onToggleChat} title="Chat">
-        <MessageSquare className="h-4 w-4" />
-        {props.unread > 0 && !props.chatOpen && (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-cyan-400 px-1 text-[10px] font-bold text-slate-950">
-            {props.unread > 9 ? '9+' : props.unread}
-          </span>
-        )}
-      </button>
+      )}
       {props.isDesktop && (
         <button
           className={`icon-btn ${props.cinema ? 'border-cyan-400/40 text-cyan-200' : ''}`}
@@ -132,9 +156,11 @@ export default function CallControlsDock(props: Props) {
           <Clapperboard className="h-4 w-4" />
         </button>
       )}
-      <button className="icon-btn" onClick={props.onToggleFullscreen} title="Fullscreen theater">
-        {props.fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-      </button>
+      <Cap on={isTouch} label={props.fullscreen ? 'Exit full' : 'Fullscreen'}>
+        <button className="icon-btn" onClick={props.onToggleFullscreen} title="Fullscreen theater" aria-label="Fullscreen">
+          {props.fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+        </button>
+      </Cap>
     </div>
   )
 }
@@ -226,10 +252,7 @@ function Popover({ children, onClose }: { children: React.ReactNode; onClose: ()
     return () => window.removeEventListener('pointerdown', onDown)
   }, [onClose])
   return (
-    <div
-      ref={ref}
-      className="glass absolute bottom-full left-1/2 z-50 mb-3 -translate-x-1/2 rounded-2xl p-2 shadow-2xl animate-fade-in"
-    >
+    <div ref={ref} className="glass absolute bottom-full left-1/2 z-50 mb-3 -translate-x-1/2 rounded-2xl p-2 shadow-2xl animate-fade-in">
       {children}
     </div>
   )

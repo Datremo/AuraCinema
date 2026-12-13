@@ -19,7 +19,18 @@ const cornerClass: Record<Corner, string> = {
  * Floating PiP facecams for Cinema / fullscreen / mobile. The stack is draggable
  * and snaps to the nearest corner; one tap minimizes it so subtitles stay clear.
  */
-export default function FacecamBubbles({ compact, startMinimized = false, onOpenPanel }: { compact: boolean; startMinimized?: boolean; onOpenPanel?: () => void }) {
+export default function FacecamBubbles({
+  compact,
+  startMinimized = false,
+  onOpenPanel,
+  topInset = 0,
+}: {
+  compact: boolean
+  startMinimized?: boolean
+  onOpenPanel?: () => void
+  /** Pixels covered at the top right now (the auto-hiding top bar): bubbles step below it. */
+  topInset?: number
+}) {
   const participants = useOrderedParticipants()
   const { speaking } = useRoomContext()
   const [corner, setCorner] = useState<Corner>('tr')
@@ -90,7 +101,10 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
     <div
       ref={boxRef}
       className={`absolute z-30 touch-none select-none ${cornerClass[corner]} ${drag ? '' : 'transition-[top,left,right,bottom] duration-300'}`}
-      style={drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}
+      style={{
+        ...(drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : {}),
+        ...(corner[0] === 't' ? { marginTop: topInset, transition: 'margin-top 300ms cubic-bezier(0.32, 0.72, 0, 1)' } : {}),
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -122,7 +136,8 @@ export default function FacecamBubbles({ compact, startMinimized = false, onOpen
           </button>
         </div>
       ) : (
-        <div className={`flex gap-2 ${corner[0] === 'b' ? 'flex-col-reverse' : 'flex-col'} cursor-grab active:cursor-grabbing`}>
+        // Buttons sit on the side away from the screen edge, where a phone's top bar / system bar can't cover them.
+        <div className={`flex gap-2 ${corner[0] === 'b' ? 'flex-col' : 'flex-col-reverse'} cursor-grab active:cursor-grabbing`}>
           <div className={`flex gap-1.5 ${corner[1] === 'l' ? 'self-start' : 'self-end'}`}>
             {onOpenPanel && (
               <button

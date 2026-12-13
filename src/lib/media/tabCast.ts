@@ -20,8 +20,8 @@ type DisplayOptions = DisplayMediaStreamOptions & {
  * (NotAllowedError) is rethrown so callers can stay quiet.
  */
 export const startTabCast = async (hint: CastHint): Promise<MediaStream> => {
-  // Ask for the full picture: without a size hint some browsers capture a tab scaled down.
-  const video: MediaTrackConstraints = { frameRate: { ideal: 30, max: 30 }, width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 } }
+  // Ask for the full picture (up to 1440p): without a size hint some browsers capture a tab scaled down.
+  const video: MediaTrackConstraints = { frameRate: { ideal: 30, max: 30 }, width: { ideal: 2560 }, height: { ideal: 1440 } }
   const extras: Partial<DisplayOptions> = { selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include' }
   let stream: MediaStream
   try {

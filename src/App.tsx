@@ -15,12 +15,14 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>(() => {
     const invite = parseHash(window.location.hash)
     // Refreshed (or crashed) mid-movie: straight back to the same seat.
-    const seat = invite ? recallSeat(invite.roomId) : null
-    if (invite && seat)
+    // Closed the app mid-movie and opened it again (even without the invite link): same seat.
+    const seat = recallSeat(invite)
+    if (seat) {
+      setHashCredentials(seat.creds)
       return {
         name: 'room',
         init: {
-          creds: invite,
+          creds: seat.creds,
           displayName: seat.name,
           deviceId: getDeviceId(),
           stream: new MediaStream(),
@@ -31,6 +33,7 @@ export default function App() {
           rejoined: true,
         },
       }
+    }
     return { name: 'lobby', invite, notice: null }
   })
 

@@ -1,4 +1,6 @@
-import { Crop, Expand, Loader2, MonitorUp, Pause, Play, Radio, Shrink, Square, Volume2, VolumeX } from 'lucide-react'
+import { Crop, Expand, Loader2, Maximize, Minimize, MonitorUp, Pause, Play, Radio, Shrink, Square, Users, Volume2, VolumeX } from 'lucide-react'
+import { QUALITY_OPTIONS } from '../../lib/media/qualityOptions'
+import type { StreamQuality } from '../../lib/media/adaptiveDirectStream'
 import { useEffect, useRef, useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import type { StageSource } from '../../lib/media/types'
@@ -20,6 +22,20 @@ const loadFit = (): FitMode => {
 const FIT_NEXT: Record<FitMode, FitMode> = { auto: 'fill', fill: 'fit', fit: 'auto' }
 const FIT_LABEL: Record<FitMode, string> = { auto: 'Auto-crop', fill: 'Fill', fit: 'Fit' }
 
+/** "12:04" since the share went live. */
+function LiveTimer({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const sec = Math.max(0, Math.floor((now - since) / 1000))
+  const h = Math.floor(sec / 3600)
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(h ? 2 : 1, '0')
+  const ss = String(sec % 60).padStart(2, '0')
+  return <span className="font-mono tabular-nums">{h ? `${h}:` : ''}{mm}:{ss}</span>
+}
+
 /** Chrome names a captured tab "web-contents-media-stream://…" — show something human. */
 const humanTitle = (t: string) => (/^(web-contents-media-stream|screen:|window:)/i.test(t) ? 'Shared tab' : t)
 
@@ -27,7 +43,7 @@ type Props = { source: Extract<StageSource, { kind: 'stream' }> }
 
 /** Live Direct File Stream / Tab Cast on the stage (viewer side, or the caster's own muted preview). */
 export default function StreamStage({ source }: Props) {
-  const { ctl, snap, effectiveMediaVolume, mediaVolume, setMediaVolume } = useRoomContext()
+  const { ctl, snap, effectiveMediaVolume, mediaVolume, setMediaVolume, fullscreen, toggleFullscreen } = useRoomContext()
   const isLocal = source.peerId === 'local'
   const key = `${source.peerId}:${source.streamKind}`
   const b = isLocal ? null : snap.broadcasts[key]
@@ -110,7 +126,7 @@ export default function StreamStage({ source }: Props) {
   useEffect(() => {
     const v = videoRef.current
     if (!v || isLocal) return
-    let resent = false
+    let lastAsk = 0
     setFlowing(false)
     setStalled(false)
     const startedAt = Date.now()
@@ -122,9 +138,12 @@ export default function StreamStage({ source }: Props) {
         return
       }
       const waited = Date.now() - startedAt
-      // Empty after 6 s: ask the host to send it again once; after 14 s offer other ways.
-      if (waited > 6000 && !resent && source.peerId !== 'local') {
-        resent = true
+      // Empty after 6 s: ask the host to send it again, and keep asking every 8 s until the
+      // picture is back (a friend who dropped and reconnected gets the share without anyone
+      // refreshing or restarting it). After 14 s we also offer other ways to watch.
+      const now = Date.now()
+      if (waited > 6000 && now - lastAsk > 8000 && source.peerId !== 'local' && status?.status !== 'paused') {
+        lastAsk = now
         ctl.requestStreamResend(source.peerId)
       }
       if (waited > 14000 && status?.status !== 'paused') setStalled(true)
@@ -173,11 +192,12 @@ export default function StreamStage({ source }: Props) {
     setNeedsUnmute(false)
   }
 
-  const paused = status?.status === 'paused'
+  const paused = isLocal ? !!cast?.paused : status?.status === 'paused'
   const isMedia = source.streamKind === 'media-stream'
   const title = humanTitle(isLocal ? (cast?.title ?? 'your screen') : (status?.title ?? (isMedia ? 'Live stream' : 'Shared tab')))
   const measured = isLocal ? formatBadge(cast?.height, cast?.kbps) : formatBadge(status?.height, status?.kbps)
   const badge = [!isLocal && status?.quality ? status.quality : null, status?.kbps === 0 ? null : measured].filter(Boolean).join(' · ')
+  const viewers = Object.keys(snap.peers).length
   const uiVisible = showUi || !flowing || paused || isLocal
   const fade = `transition-opacity duration-500 ${uiVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`
 
@@ -230,6 +250,14 @@ export default function StreamStage({ source }: Props) {
         </div>
       )}
 
+      {!isMedia && paused && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/85">
+          <div className="glass flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm text-cream">
+            <Pause className="h-4 w-4 text-gold" /> {isLocal ? 'Paused. Friends see this card until you resume' : `${host} paused the screen share`}
+          </div>
+        </div>
+      )}
+
       {!hasVideo && !expectsVideo && stream && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-300">
           <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400/20 to-indigo-500/20">
@@ -278,15 +306,54 @@ export default function StreamStage({ source }: Props) {
         )}
       </div>
 
+      {/* Always reachable: leaving fullscreen never depends on finding hidden controls. */}
+      {fullscreen && (
+        <button
+          className="glass absolute bottom-3 left-3 z-30 flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-xs text-cream/90 opacity-70 transition hover:opacity-100"
+          onClick={toggleFullscreen}
+          aria-label="Exit fullscreen"
+          data-haptic="tap"
+        >
+          <Minimize className="h-4 w-4" /> Exit fullscreen
+        </button>
+      )}
+
       {/* Bottom controls */}
       <div className={`absolute right-3 bottom-3 z-20 flex items-center gap-2 ${fade}`}>
         {isLocal && cast ? (
-          <>
+          <div className="glass flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center justify-end gap-2 rounded-2xl p-2">
+            <span className="flex items-center gap-2 px-2 text-xs text-cream">
+              <span className={`h-2 w-2 rounded-full ${cast.paused ? 'bg-amber-400' : 'animate-pulse bg-rose-500'}`} />
+              <b className="tracking-wide">{cast.paused ? 'PAUSED' : 'LIVE'}</b>
+              {cast.startedAt && <LiveTimer since={cast.startedAt} />}
+              <span className="flex items-center gap-1 text-cream/70" title="People watching your screen">
+                <Users className="h-3.5 w-3.5" /> {viewers}
+              </span>
+            </span>
             <CastHintToggle />
-            <button className="btn-ghost px-3 py-2 text-xs text-rose-200" onClick={() => ctl.stopTabCast()}>
-              <Square className="h-3.5 w-3.5" /> Stop casting
+            {cast.quality && (
+              <select
+                className="rounded-full border-0 bg-white/10 px-3 py-1.5 text-xs text-slate-200 outline-none"
+                value={cast.quality.mode}
+                onChange={(e) => ctl.setStreamQuality(e.target.value as StreamQuality)}
+                aria-label="Screen share quality"
+                title="Auto steps down on a weak network and back up to Original when it's clean"
+              >
+                {QUALITY_OPTIONS.map(([id, label]) => (
+                  <option key={id} value={id} className="bg-panel">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => ctl.pauseTabCast(!cast.paused)} data-haptic="select">
+              {cast.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              {cast.paused ? 'Resume' : 'Pause'}
             </button>
-          </>
+            <button className="btn-ghost px-3 py-1.5 text-xs text-rose-200" onClick={() => ctl.stopTabCast()} data-haptic="select">
+              <Square className="h-3.5 w-3.5" /> Stop sharing
+            </button>
+          </div>
         ) : (
           <>
             {isMedia && status?.mediaKind && (
@@ -307,6 +374,14 @@ export default function StreamStage({ source }: Props) {
                 {FIT_LABEL[fit]}
               </button>
             )}
+            <button
+              className="glass flex h-9 w-9 items-center justify-center rounded-full text-slate-200"
+              onClick={toggleFullscreen}
+              aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            >
+              {fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+            </button>
             <label className="glass flex items-center gap-2 rounded-full px-3 py-2 text-[11px] text-slate-300" title="Stream volume">
               {mediaVolume === 0 ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5 text-cyan-300" />}
               <span className="hidden sm:inline">Stream</span>

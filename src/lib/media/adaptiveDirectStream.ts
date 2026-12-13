@@ -8,18 +8,22 @@
  * clean stats, so quality never ping-pongs.
  */
 
-export type QualityTier = '1080p' | '720p' | '480p'
+export type QualityTier = 'source' | '1080p' | '720p' | '480p'
 export type StreamQuality = 'auto' | QualityTier
 
 type TierCaps = { height: number; maxFramerate: number; maxBitrate: number }
 
 export const QUALITY_TIERS: Record<QualityTier, TierCaps> = {
+  // "Original": the picture exactly as the sender sees it — no downscaling, every frame, lots of bits.
+  source: { height: Infinity, maxFramerate: 30, maxBitrate: 12_000_000 },
   // Film needs more bits than a webcam: too little and the encoder smears detail into mush.
   '1080p': { height: 1080, maxFramerate: 24, maxBitrate: 6_000_000 },
   '720p': { height: 720, maxFramerate: 24, maxBitrate: 3_000_000 },
   '480p': { height: 480, maxFramerate: 24, maxBitrate: 1_300_000 },
 }
-const ORDER: QualityTier[] = ['1080p', '720p', '480p']
+const ORDER: QualityTier[] = ['source', '1080p', '720p', '480p']
+
+export const tierName = (t: QualityTier) => (t === 'source' ? 'Original' : t)
 
 const POLL_MS = 2000
 const LOSS_DOWN = 0.03 // >3% packets lost → step down now
@@ -31,7 +35,7 @@ const WARMUP_CHECKS = 5
 
 export type AdaptiveState = { mode: StreamQuality; tier: QualityTier }
 
-export const qualityLabel = (s: AdaptiveState) => (s.mode === 'auto' ? `Auto · ${s.tier}` : s.tier)
+export const qualityLabel = (s: AdaptiveState) => (s.mode === 'auto' ? `Auto · ${tierName(s.tier)}` : tierName(s.tier))
 
 type Counters = { lost: number; sent: number }
 
@@ -50,19 +54,24 @@ export class AdaptiveSender {
   private readonly getSenders: () => RTCRtpSender[]
   private readonly sourceHeight: () => number
   private readonly onChange: (s: AdaptiveState) => void
+  private readonly fps: number | undefined
 
   constructor(opts: {
     getSenders: () => RTCRtpSender[]
     sourceHeight: () => number
     onChange: (s: AdaptiveState) => void
     mode?: StreamQuality
+    /** Where Auto begins (it earns the tiers above from clean stats). */
+    startTier?: QualityTier
+    /** Send every frame the source has (screen share: 30) instead of the film-rate tier cap. */
+    maxFramerate?: number
   }) {
     this.getSenders = opts.getSenders
     this.sourceHeight = opts.sourceHeight
     this.onChange = opts.onChange
+    this.fps = opts.maxFramerate
     this.mode = opts.mode ?? 'auto'
-    // Auto starts in the middle and earns 1080p from clean stats.
-    this.tier = this.mode === 'auto' ? '720p' : this.mode
+    this.tier = this.mode === 'auto' ? (opts.startTier ?? '720p') : this.mode
   }
 
   get state(): AdaptiveState {
@@ -106,7 +115,7 @@ export class AdaptiveSender {
           if (!params.encodings?.length) params.encodings = [{}]
           params.encodings.forEach((e) => {
             e.maxBitrate = caps.maxBitrate
-            e.maxFramerate = caps.maxFramerate
+            e.maxFramerate = this.fps ?? caps.maxFramerate
             e.scaleResolutionDownBy = scale
           })
           // 'maintain-framerate' let WebRTC shrink a movie to ~240p the moment the encoder

@@ -1,4 +1,4 @@
-import { Check, Copy, Leaf, Lock, LogOut, MonitorPlay, PowerOff, Save, Settings, Ticket, Users } from 'lucide-react'
+import { Check, Copy, Leaf, Lock, LogOut, PowerOff, Save, Settings, Ticket, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AppConfig } from '../../config/appConfig'
 import { useRoomContext } from '../../hooks/useRoomContext'
@@ -20,7 +20,7 @@ type Props = {
 }
 
 /** Slim auto-hiding top bar: invite pill, media bar shortcut, diagnostics, leave. */
-export default function TopBar({ visible, onFocusMediaBar, onLeave, onPeople, peopleOpen }: Props) {
+export default function TopBar({ visible, onLeave, onPeople, peopleOpen }: Props) {
   const { snap, openSettings } = useRoomContext()
   const [copied, setCopied] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
@@ -49,7 +49,16 @@ export default function TopBar({ visible, onFocusMediaBar, onLeave, onPeople, pe
         </div>
         <span className="mx-1 hidden h-6 w-px bg-gold/15 md:block" />
 
-        <div className="glass flex min-w-0 items-center rounded-full py-0.5 pr-0.5 pl-3 text-xs">
+        {/* Phones: one clear Invite button (the ticket has the link, the code, the QR and Share). */}
+        <button
+          className="btn-ghost flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs text-cream sm:hidden"
+          onClick={() => setQrOpen(true)}
+          aria-label="Invite friends: link, QR code and share"
+          data-haptic="tap"
+        >
+          <Ticket className="h-4 w-4 text-gold" /> Invite
+        </button>
+        <div className="glass hidden min-w-0 items-center rounded-full py-0.5 pr-0.5 pl-3 text-xs sm:flex">
           <span className="mr-1 hidden text-slate-400 sm:inline">Room</span>
           <span className="mr-2 min-w-[4.5rem] truncate font-mono text-slate-200">{snap.roomId}</span>
           <span className="mr-2 hidden text-sm tracking-wider lg:inline" title="Verification fingerprint — friends should see the same emojis">
@@ -71,11 +80,8 @@ export default function TopBar({ visible, onFocusMediaBar, onLeave, onPeople, pe
           <Lock className="h-3.5 w-3.5 text-gold" /> Private Theatre
         </span>
 
-        <button className="btn-ghost ml-auto hidden px-3 py-1.5 text-xs lg:inline-flex" onClick={onFocusMediaBar}>
-          <MonitorPlay className="h-3.5 w-3.5 text-cyan-300" /> Media
-        </button>
         <button
-          className={`ml-auto flex items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs transition lg:ml-0 ${peopleOpen ? 'bg-gold/15 text-gold-bright' : 'text-cream/85 hover:bg-white/5'}`}
+          className={`ml-auto flex min-h-10 items-center gap-2 rounded-full py-1 pr-3 pl-1 text-xs transition ${peopleOpen ? 'bg-gold/15 text-gold-bright' : 'text-cream/85 hover:bg-white/5'}`}
           onClick={onPeople}
           aria-pressed={peopleOpen}
           aria-label={`People: ${online} in the theatre`}
@@ -130,7 +136,7 @@ function CoolModeMenu() {
         <Leaf className="h-4 w-4" />
       </button>
       {open && (
-        <div className="glass absolute top-full right-0 z-[70] mt-2 w-72 rounded-2xl p-2 shadow-2xl animate-fade-in">
+        <div className="glass absolute top-full right-0 z-[70] mt-2 w-72 origin-top-right rounded-2xl p-2 shadow-2xl animate-pop-in">
           <Switch
             checked={cool}
             onChange={(v) => {
@@ -168,7 +174,7 @@ function LeaveMenu({ onLeave }: { onLeave: Props['onLeave'] }) {
   return (
     <div className="relative" ref={ref}>
       <button
-        className="btn border border-rose-400/30 bg-[#5a0f1c]/70 px-3 py-1.5 text-xs text-rose-100 hover:bg-[#7a1426]/80"
+        className="btn min-h-10 min-w-10 justify-center border border-rose-400/30 bg-[#5a0f1c]/70 px-3 py-1.5 text-xs text-rose-100 hover:bg-[#7a1426]/80"
         onClick={() => setOpen((v) => !v)}
         aria-label="Leave theatre"
         aria-expanded={open}
@@ -176,7 +182,7 @@ function LeaveMenu({ onLeave }: { onLeave: Props['onLeave'] }) {
         <LogOut className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Leave</span>
       </button>
       {open && (
-        <div className="glass absolute top-full right-0 z-[70] mt-2 w-60 rounded-2xl p-1.5 text-sm shadow-2xl animate-fade-in">
+        <div className="glass absolute top-full right-0 z-[70] mt-2 w-60 origin-top-right rounded-2xl p-1.5 text-sm shadow-2xl animate-pop-in">
           <MenuButton icon={<Save className="h-4 w-4 text-cyan-300" />} title="Leave & save my spot" sub="Keeps a local Resume Tomorrow bookmark" onClick={() => onLeave('save')} />
           <MenuButton icon={<LogOut className="h-4 w-4" />} title="Leave" sub="Wipes this session from memory" onClick={() => onLeave('plain')} />
           <MenuButton

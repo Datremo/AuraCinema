@@ -121,6 +121,10 @@ export type OutgoingBroadcast = {
   kbps: number | null
   /** Direct Stream auto-quality state (Auto · 720p, or a host-forced tier). */
   quality?: AdaptiveState
+  /** Screen share: when it went live (for the sender's timer). */
+  startedAt?: number
+  /** Screen share paused by the sender: viewers see a "paused" card, nothing is sent. */
+  paused?: boolean
 }
 
 export type LocalMediaState = {
@@ -246,6 +250,8 @@ const RELAY_CHECK_MS = 12_000
 const HANDSHAKE_GRACE_MS = 20_000
 /** A phone that said it went to the background is not evicted for missing pings. */
 const BACKGROUND_GRACE_MS = 15 * 60_000
+/** A "disconnected" link this long is treated as gone, so the friend can reconnect at once. */
+const LINK_DOWN_GRACE_MS = 7_000
 /** Parallel 256 KB requests while downloading a movie from the host. */
 /** A shared subtitle file travels as text over the data channel; real .srt files are far smaller. */
 const MAX_SHARED_SUB_CHARS = 1_500_000
@@ -420,6 +426,8 @@ export class RoomController {
   private lastHeard = new Map<string, number>()
   /** peerId → when it said it went to the background */
   private backgrounded = new Map<string, number>()
+  /** When each peer's link was first seen "disconnected" (cleared once it recovers). */
+  private linkDownSince = new Map<string, number>()
   private lastProbe = 0
 
   start() {
@@ -643,6 +651,7 @@ export class RoomController {
     if (peers > 0) {
       this.lastPeerSeen = now
       this.recoverStep = 0
+      this.dropBrokenLinks()
       if (this.ticks % KEEPALIVE_TICKS === 0) void this.keepalive()
     } else if (navigator.onLine && !this.handshaking()) {
       // Silently dead relay sockets never deliver the other device's join: check them.
@@ -700,6 +709,33 @@ export class RoomController {
         if (n >= limit) this.evict(id)
       }),
     )
+  }
+
+  /**
+   * A link the browser itself reports as broken is dropped at once, even for a friend whose
+   * phone went to the background. Otherwise their reconnect would be ignored (Trystero
+   * thinks they're still here) until somebody refreshed. "disconnected" gets a few seconds
+   * to heal by itself first; "failed" / "closed" never heal.
+   */
+  private dropBrokenLinks() {
+    const now = Date.now()
+    const live = this.room?.getPeers() ?? {}
+    for (const id of Object.keys(this.snap.peers)) {
+      const pc = (live[id] as { connection?: RTCPeerConnection } | undefined)?.connection
+      const state = pc?.connectionState
+      const ice = pc?.iceConnectionState
+      if (state === 'failed' || state === 'closed' || ice === 'failed' || ice === 'closed') {
+        this.linkDownSince.delete(id)
+        this.evict(id)
+      } else if (state === 'disconnected' || ice === 'disconnected') {
+        const since = this.linkDownSince.get(id) ?? now
+        this.linkDownSince.set(id, since)
+        if (now - since > LINK_DOWN_GRACE_MS) {
+          this.linkDownSince.delete(id)
+          this.evict(id)
+        }
+      } else this.linkDownSince.delete(id)
+    }
   }
 
   private isBackgrounded(peerId: string) {
@@ -1903,7 +1939,7 @@ export class RoomController {
     this.stopBroadcastInternal('media-stream', true)
   }
 
-  async startTabCast(hint: CastHint): Promise<string | null> {
+  async startTabCast(hint: CastHint, quality: StreamQuality = 'auto'): Promise<string | null> {
     const room = this.room
     if (!room) return 'Not connected yet.'
     if (this.snap.outgoing.cast) return null
@@ -1933,6 +1969,7 @@ export class RoomController {
       width: settings?.width ?? 0,
       height: settings?.height ?? 0,
       kbps: null,
+      startedAt: Date.now(),
     }
     // The host sees their own cast on stage (muted preview).
     if (this.snap.source?.kind !== 'stream') this.sourceBeforeStream = this.snap.source
@@ -1942,7 +1979,10 @@ export class RoomController {
     } catch {
       /* forwarded on join */
     }
-    if (hint === 'motion') this.startCastAdaptive(stream)
+    if (hint === 'motion') {
+      this.startCastAdaptive(stream)
+      if (quality !== 'auto') this.castAdaptive?.setMode(quality)
+    }
     await this.sendStreamStatus('tab-cast')
     void this.applyBroadcastEncoding()
     return null
@@ -1955,6 +1995,9 @@ export class RoomController {
     const adaptive = new AdaptiveSender({
       getSenders: () => this.sendersFor(track),
       sourceHeight: () => track?.getSettings().height || this.snap.outgoing.cast?.height || 0,
+      // A shared screen starts sharp (1080p, every frame) and climbs to Original when the link allows.
+      startTier: '1080p',
+      maxFramerate: 30,
       onChange: (q) => {
         this.patchOutgoing('tab-cast', { quality: q })
         void this.sendStreamStatus('tab-cast')
@@ -1977,6 +2020,15 @@ export class RoomController {
       this.patchOutgoing('tab-cast', { quality: undefined })
     }
     void this.applyBroadcastEncoding()
+  }
+
+  /** Pause / resume a screen share: frames and sound stop at the source; viewers see "Paused". */
+  pauseTabCast(paused: boolean) {
+    const out = this.snap.outgoing.cast
+    if (!out || !!out.paused === paused) return
+    out.stream.getTracks().forEach((t) => (t.enabled = !paused))
+    this.patchOutgoing('tab-cast', { paused })
+    void this.sendStreamStatus('tab-cast')
   }
 
   stopTabCast() {
@@ -2021,7 +2073,7 @@ export class RoomController {
     const out = kind === 'media-stream' ? this.snap.outgoing.media : this.snap.outgoing.cast
     if (!out || !this.statusAction) return
     const adapter = this.sync.getAdapter()
-    const playing = kind === 'tab-cast' || this.snap.sync.isPlaying
+    const playing = kind === 'tab-cast' ? !this.snap.outgoing.cast?.paused : this.snap.sync.isPlaying
     const pausedBy = this.snap.sync.pausedBy
     const status: StreamStatusPayload = {
       kind,

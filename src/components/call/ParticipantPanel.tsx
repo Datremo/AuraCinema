@@ -9,7 +9,7 @@ import VideoTile from './VideoTile'
 export function TileActions({ id, name }: { id: string; name: string }) {
   const { pinned, setPinned, expandParticipant } = useRoomContext()
   const isPinned = pinned === id
-  const btn = 'flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-cream/90 backdrop-blur hover:bg-black/80 hover:text-gold-bright'
+  const btn = 'flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-full bg-black/60 text-cream/90 backdrop-blur hover:bg-black/80 hover:text-gold-bright'
   return (
     <>
       <button
@@ -96,7 +96,7 @@ export function CollapsibleStrip() {
   return (
     <div>
       <button
-        className="press mx-3 mb-1 flex w-[calc(100%-1.5rem)] items-center gap-2 rounded-full px-3 py-1.5 text-left text-[11px] text-cream/70 hover:bg-white/5"
+        className="press mx-3 mb-1 flex min-h-10 w-[calc(100%-1.5rem)] items-center gap-2 rounded-full px-3 py-2 text-left text-xs text-cream/70 hover:bg-white/5 sm:min-h-0 sm:py-1.5 sm:text-[11px]"
         onClick={toggle}
         aria-expanded={!collapsed}
         data-haptic="tap"

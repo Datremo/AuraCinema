@@ -3,7 +3,6 @@ import { MOOD_ICON } from '../../lib/cinema/moodIcons'
 import { MOODS, type MoodId, type MoodPrefs } from '../../lib/cinema/atmosphere'
 import { play } from '../../lib/cinema/sound'
 
-
 type Props = {
   value: MoodPrefs
   onChange: (next: MoodPrefs) => void
@@ -28,7 +27,7 @@ export default function MoodSelector({ value, onChange, variant = 'row', short =
         aria-label="Cinema mood"
         className={
           variant === 'row'
-            ? 'grid grid-flow-col auto-cols-[minmax(9.5rem,1fr)] gap-3 overflow-x-auto pb-1 scrollbar-thin snap-x sm:gap-4'
+            ? 'grid grid-cols-2 gap-3 sm:grid-flow-col sm:auto-cols-[minmax(9.5rem,1fr)] sm:grid-cols-none sm:gap-4 sm:overflow-x-auto sm:pb-1 sm:scrollbar-thin sm:snap-x'
             : 'grid grid-cols-5 gap-2'
         }
       >
@@ -43,7 +42,9 @@ export default function MoodSelector({ value, onChange, variant = 'row', short =
               title={`${m.label} — ${m.blurb}`}
               onClick={() => pick(m.id)}
               className={`cine-focus group relative snap-start overflow-hidden text-left transition duration-300 ${
-                variant === 'row' ? `${short ? 'aspect-[16/7]' : 'aspect-[16/8.5]'} rounded-2xl` : 'aspect-square rounded-xl'
+                variant === 'row'
+                  ? `${short ? 'aspect-[16/7]' : 'aspect-[16/8.5]'} rounded-2xl max-sm:last:col-span-2 max-sm:last:aspect-[16/4.5]`
+                  : 'aspect-square rounded-xl'
               } ${on ? 'ring-2 ring-offset-2 ring-offset-cinema-black' : 'ring-1 ring-white/10 hover:ring-gold/50'}`}
               style={on ? ({ '--tw-ring-color': m.accent } as React.CSSProperties) : undefined}
             >

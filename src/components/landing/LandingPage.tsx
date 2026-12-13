@@ -1,6 +1,7 @@
 import gsap from 'gsap'
 import {
   ArrowRight,
+  ArrowUpRight,
   ChevronDown,
   CirclePlay,
   Clapperboard,
@@ -30,7 +31,15 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useRoomEntry, type StartRoomRequest } from '../../hooks/useRoomEntry'
 import { loadMood, moodById, MOODS, saveMood, type MoodPrefs } from '../../lib/cinema/atmosphere'
-import { forgetSkip, introPlayedThisVisit, markIntroSeen, pickIntroMode, prefersReducedMotion, rememberSkip, type IntroMode } from '../../lib/cinema/introPrefs'
+import {
+  forgetSkip,
+  introPlayedThisVisit,
+  markIntroSeen,
+  pickIntroMode,
+  prefersReducedMotion,
+  rememberSkip,
+  type IntroMode,
+} from '../../lib/cinema/introPrefs'
 import { isSoundOn, onSoundChange, play, setSoundOn, startAmbience, stopAmbience } from '../../lib/cinema/sound'
 import type { RoomCredentials } from '../../lib/p2p/invite'
 import NetworkSettingsModal from '../room/NetworkSettingsModal'
@@ -52,7 +61,6 @@ type Props = {
   onStart: (req: StartRoomRequest) => void
 }
 
-
 const useMedia = (q: string) => {
   const [m, setM] = useState(() => matchMedia(q).matches)
   useEffect(() => {
@@ -65,11 +73,46 @@ const useMedia = (q: string) => {
 }
 
 const CAPABILITIES = [
-  { id: 'local', icon: Clapperboard, color: '#f4c463', title: 'Local Movies', sub: '.mkv · .mp4 · .webm · .mov', detail: 'Everyone plays their own copy in perfect sync — or the host streams theirs peer-to-peer.' },
-  { id: 'youtube', icon: CirclePlay, color: '#ff4d4d', title: 'YouTube', sub: 'Videos & playlists', detail: 'Paste a link; play, pause and seeks stay in step for everyone.' },
-  { id: 'music', icon: Music2, color: '#d08bff', title: 'Music Room', sub: 'Listen together', detail: 'Queue songs from your device and host a listening party.' },
-  { id: 'cast', icon: MonitorUp, color: '#e8e2d6', title: 'Screen Cast', sub: 'Share a tab or screen', detail: 'Cast a browser tab or your screen with its sound (desktop browsers).' },
-  { id: 'stream', icon: Radio, color: '#f4c463', title: 'Online Stream', sub: 'HLS · MP4 links', detail: 'Play a direct video link (.m3u8 / .mp4) in sync for the room.' },
+  {
+    id: 'local',
+    icon: Clapperboard,
+    color: '#f4c463',
+    title: 'Local Movies',
+    sub: '.mkv · .mp4 · .webm · .mov',
+    detail: 'Everyone plays their own copy in perfect sync — or the host streams theirs peer-to-peer.',
+  },
+  {
+    id: 'youtube',
+    icon: CirclePlay,
+    color: '#ff4d4d',
+    title: 'YouTube',
+    sub: 'Videos & playlists',
+    detail: 'Paste a link; play, pause and seeks stay in step for everyone.',
+  },
+  {
+    id: 'music',
+    icon: Music2,
+    color: '#d08bff',
+    title: 'Music Room',
+    sub: 'Listen together',
+    detail: 'Queue songs from your device and host a listening party.',
+  },
+  {
+    id: 'cast',
+    icon: MonitorUp,
+    color: '#e8e2d6',
+    title: 'Screen Cast',
+    sub: 'Share a tab or screen',
+    detail: 'Share a browser tab or your whole screen, with its sound, at its original quality. From a computer.',
+  },
+  {
+    id: 'stream',
+    icon: Radio,
+    color: '#f4c463',
+    title: 'Online Stream',
+    sub: 'HLS · MP4 links',
+    detail: 'Play a direct video link (.m3u8 / .mp4) in sync for the room.',
+  },
 ] as const
 
 const BENEFITS = [
@@ -159,7 +202,12 @@ export default function LandingPage({ invite, notice, onStart }: Props) {
     const ctx = gsap.context(() => {
       const t = gsap.timeline()
       if (cinematic) {
-        t.fromTo('.tb-scene', { scale: 1.07, filter: 'brightness(0.45)' }, { scale: 1, filter: 'brightness(1)', duration: 1.8, ease: 'power2.out' }, 0)
+        t.fromTo(
+          '.tb-scene',
+          { scale: 1.07, filter: 'brightness(0.45)' },
+          { scale: 1, filter: 'brightness(1)', duration: 1.8, ease: 'power2.out' },
+          0,
+        )
       }
       const groups = [1, 2, 3, 4, 5, 6, 7]
       groups.forEach((g, i) => {
@@ -194,10 +242,7 @@ export default function LandingPage({ invite, notice, onStart }: Props) {
   // Highlight the section in view.
   useEffect(() => {
     if (!revealed) return
-    const obs = new IntersectionObserver(
-      (es) => es.forEach((e) => e.isIntersecting && setActive(e.target.id)),
-      { rootMargin: '-45% 0px -50% 0px' },
-    )
+    const obs = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && setActive(e.target.id)), { rootMargin: '-45% 0px -50% 0px' })
     NAV.forEach((n) => {
       const el = document.getElementById(n.id)
       if (el) obs.observe(el)
@@ -244,22 +289,26 @@ export default function LandingPage({ invite, notice, onStart }: Props) {
       {desktop ? <DesktopHero {...shared} pick={pick} /> : <MobileHero {...shared} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />}
 
       {notice && !(invite && notice === ROOM_FULL_NOTICE) && (
-        <div role="status" className="fixed top-20 left-1/2 z-40 w-[min(92vw,32rem)] -translate-x-1/2 rounded-2xl border border-amber-400/30 bg-[#1d1208]/90 px-4 py-3 text-center text-sm text-amber-100 backdrop-blur">
+        <div
+          role="status"
+          className="fixed top-20 left-1/2 z-40 w-[min(92vw,32rem)] -translate-x-1/2 rounded-2xl border border-amber-400/30 bg-[#1d1208]/90 px-4 py-3 text-center text-sm text-amber-100 backdrop-blur"
+        >
           {notice}
         </div>
       )}
 
-      <Sections desktop={desktop} pick={pick} open={open} mood={mood} setMood={setMood} replayIntro={replayIntro} openSettings={() => setSettingsOpen(true)} />
+      <Sections
+        desktop={desktop}
+        pick={pick}
+        open={open}
+        mood={mood}
+        setMood={setMood}
+        replayIntro={replayIntro}
+        openSettings={() => setSettingsOpen(true)}
+      />
 
       {intro !== 'none' && (
-        <CurtainIntro
-          key={replayKey}
-          mode={intro}
-          portrait={portrait}
-          onReveal={onReveal}
-          onDone={onIntroDone}
-          onSkip={rememberSkip}
-        />
+        <CurtainIntro key={replayKey} mode={intro} portrait={portrait} onReveal={onReveal} onDone={onIntroDone} onSkip={rememberSkip} />
       )}
       {ticketOpen && (
         <InvitationModal
@@ -287,7 +336,16 @@ export default function LandingPage({ invite, notice, onStart }: Props) {
         </button>
       )}
       {step && (
-        <EntryFlow step={step} setStep={setStep} entry={entry} invite={invite} mood={mood} setMood={setMood} hint={hint} layout={desktop ? 'desktop' : 'mobile'} />
+        <EntryFlow
+          step={step}
+          setStep={setStep}
+          entry={entry}
+          invite={invite}
+          mood={mood}
+          setMood={setMood}
+          hint={hint}
+          layout={desktop ? 'desktop' : 'mobile'}
+        />
       )}
       {settingsOpen && <NetworkSettingsModal onClose={() => setSettingsOpen(false)} />}
     </div>
@@ -425,7 +483,10 @@ function DesktopHero({ mood, setMood, sound, toggleSound, open, goTo, active, op
           <p data-reveal="2" className="eyebrow">
             <span className="h-px w-14 bg-gold/70" /> Your private cinema <span className="h-px w-14 bg-gold/70" />
           </p>
-          <h1 data-reveal="2" className="font-display mt-4 text-[clamp(3.3rem,min(5vw,8.6vh),5.4rem)] leading-[0.98] font-semibold tracking-[-0.01em]">
+          <h1
+            data-reveal="2"
+            className="font-display mt-4 text-[clamp(3.3rem,min(5vw,8.6vh),5.4rem)] leading-[0.98] font-semibold tracking-[-0.01em]"
+          >
             <span className="block text-cream italic">Movie Time,</span>
             <span className="gold-text block pb-2 italic">Anytime, Together.</span>
           </h1>
@@ -452,7 +513,7 @@ function DesktopHero({ mood, setMood, sound, toggleSound, open, goTo, active, op
                   onClick={() => pick(c.id)}
                   title={c.detail}
                 >
-                  <c.icon className="h-7 w-7 transition group-hover:scale-110" style={{ color: c.color }} strokeWidth={1.6} />
+                  <c.icon className="h-7 w-7 text-gold transition group-hover:scale-110" strokeWidth={1.5} />
                   <span className="text-[15px] font-medium text-cream">{c.title}</span>
                   <span className="text-xs text-muted">{c.sub}</span>
                 </button>
@@ -517,7 +578,12 @@ function MobileHero({
         </span>
         <div className="flex items-center">
           <SoundButton sound={sound} toggleSound={toggleSound} />
-          <button className="cine-focus -mr-2 rounded-full p-2.5 text-gold-bright" onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen}>
+          <button
+            className="cine-focus -mr-2 rounded-full p-2.5 text-gold-bright"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={menuOpen}
+          >
             <Menu className="h-6 w-6" />
           </button>
         </div>
@@ -565,7 +631,10 @@ function MobileHero({
             <ul className="mt-2 space-y-1">
               {NAV.map((n) => (
                 <li key={n.id}>
-                  <button className="cine-focus w-full rounded-xl px-3 py-3 text-left text-[16px] text-cream/90 hover:bg-white/5" onClick={() => goTo(n.id)}>
+                  <button
+                    className="cine-focus w-full rounded-xl px-3 py-3 text-left text-[16px] text-cream/90 hover:bg-white/5"
+                    onClick={() => goTo(n.id)}
+                  >
                     {n.label}
                   </button>
                 </li>
@@ -577,7 +646,10 @@ function MobileHero({
             </div>
             <div className="mt-auto space-y-1 border-t border-white/10 pt-3">
               <InstallAppButton />
-              <button className="cine-focus flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-cream/85 hover:bg-white/5" onClick={replayIntro}>
+              <button
+                className="cine-focus flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-cream/85 hover:bg-white/5"
+                onClick={replayIntro}
+              >
                 <RotateCcw className="h-4 w-4 text-gold" /> Replay intro
               </button>
               <button
@@ -638,27 +710,75 @@ function Sections({
   return (
     <div className="relative z-10 bg-[linear-gradient(180deg,#07050a,#0d0709_40%,#07050a)]">
       <section id="features" className="safe-px mx-auto max-w-6xl scroll-mt-24 py-20 lg:py-28">
-        <SectionTitle eyebrow="Features" title={<>Everything you watch, <span className="gold-text italic">together</span></>} sub="Pick what's playing once you're inside your theatre — everyone stays in sync." />
-        <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {CAPABILITIES.map((c) => (
-            <li key={c.id}>
-              <button
-                onClick={() => pick(c.id)}
-                className="cine-focus group flex h-full w-full flex-col rounded-3xl border border-white/8 bg-white/[0.03] p-5 text-left transition hover:-translate-y-0.5 hover:border-gold/35 hover:bg-gold/[0.04]"
+        <SectionTitle
+          eyebrow="Features"
+          title={
+            <>
+              Everything you watch, <span className="gold-text italic">together</span>
+            </>
+          }
+          sub="Pick what's playing once you're inside your theatre — everyone stays in sync."
+        />
+        {/* Screen Cast leads as the featured tile; the other four sit in a 2×2 grid beside it (below it on phones). */}
+        <div className="mt-12 grid gap-3 sm:gap-4 lg:grid-cols-2">
+          {CAPABILITIES.filter((c) => c.id === 'cast').map((c) => (
+            <button
+              key={c.id}
+              onClick={() => pick(c.id)}
+              aria-label={`${c.title}: start a theatre`}
+              className="feature-tile cine-focus group relative flex min-h-[15rem] flex-col justify-between overflow-hidden p-6 text-left sm:p-8 lg:min-h-full"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-24 -right-20 h-72 w-72 rounded-full bg-[radial-gradient(circle,rgb(240_180_80/0.16),transparent_65%)]"
+              />
+              {/* a small projection screen, live */}
+              <span
+                aria-hidden="true"
+                className="relative mb-8 block w-full max-w-[19rem] self-end rounded-lg border border-gold/25 bg-[linear-gradient(160deg,#1c1214,#0b0709)] p-1.5 shadow-[0_20px_50px_-25px_rgb(240_180_80/0.5)] sm:mb-10"
               >
-                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-black/40 ring-1 ring-white/10">
-                  <c.icon className="h-6 w-6" style={{ color: c.color }} strokeWidth={1.7} />
+                <span className="block aspect-video rounded-[5px] bg-[radial-gradient(ellipse_at_30%_20%,rgb(244_196_99/0.28),transparent_60%),linear-gradient(135deg,#2a1a12,#120b0d)]" />
+                <span className="absolute top-3.5 left-3.5 flex items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-cream/90">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> LIVE
                 </span>
-                <span className="mt-4 text-[17px] font-semibold text-cream">{c.title}</span>
-                <span className="text-xs text-gold/90">{c.sub}</span>
-                <span className="mt-2 text-sm leading-relaxed text-muted">{c.detail}</span>
-                <span className="mt-auto flex items-center gap-1 pt-4 text-sm text-gold-bright/90 opacity-80 transition group-hover:opacity-100">
-                  Start a theatre <ArrowRight className="h-4 w-4" />
+              </span>
+              <span className="relative">
+                <span className="text-[11px] font-medium tracking-[0.2em] text-gold/80 uppercase">Featured · {c.sub}</span>
+                <span className="font-display mt-2 block text-[2.1rem] leading-none font-semibold text-cream sm:text-[2.6rem]">{c.title}</span>
+                <span className="mt-3 block max-w-[38ch] text-[15px] leading-relaxed text-cream/70">{c.detail}</span>
+                <span className="mt-5 inline-flex items-center gap-1.5 text-[14px] font-medium text-gold transition group-hover:gap-2.5">
+                  Start a theatre <ArrowUpRight className="h-4 w-4" />
                 </span>
-              </button>
-            </li>
+              </span>
+            </button>
           ))}
-        </ul>
+          <ul className="grid grid-cols-2 gap-3 sm:gap-4">
+            {CAPABILITIES.filter((c) => c.id !== 'cast').map((c) => (
+              <li key={c.id}>
+                <button
+                  onClick={() => pick(c.id)}
+                  aria-label={`${c.title}: start a theatre`}
+                  className="feature-tile cine-focus group flex aspect-square w-full flex-col justify-between p-4 text-left sm:p-6"
+                >
+                  <span className="flex items-start justify-between">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-gold/20 bg-gold/[0.06] text-gold sm:h-12 sm:w-12">
+                      <c.icon className="h-5 w-5 sm:h-6 sm:w-6" strokeWidth={1.5} />
+                    </span>
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="h-4 w-4 text-cream/30 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-gold sm:h-5 sm:w-5"
+                    />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="font-display block text-[1.3rem] leading-tight font-semibold text-cream sm:text-[1.75rem]">{c.title}</span>
+                    <span className="mt-1 block text-[10px] leading-snug tracking-[0.12em] text-muted uppercase sm:text-[11px]">{c.sub}</span>
+                    <span className="mt-2 hidden text-[14px] leading-snug text-cream/65 sm:line-clamp-2">{c.detail}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
         {!desktop && (
           <div className="mt-14">
             <h3 className="font-display text-center text-[1.9rem] text-cream italic">
@@ -670,20 +790,37 @@ function Sections({
       </section>
 
       <section id="use-cases" className="safe-px mx-auto max-w-6xl scroll-mt-24 py-16 lg:py-24">
-        <SectionTitle eyebrow="Use cases" title={<>Movie time is <span className="gold-text italic">any</span> time</>} sub="Morning, afternoon, evening or past midnight — the theatre adapts, your people are a link away." />
-        <ul className="mt-12 grid gap-5 sm:grid-cols-2">
+        <SectionTitle
+          eyebrow="Use cases"
+          title={
+            <>
+              Movie time is <span className="gold-text italic">any</span> time
+            </>
+          }
+          sub="Morning, afternoon, evening or past midnight — the theatre adapts, your people are a link away."
+        />
+        <ul className="mt-10 grid grid-cols-2 gap-3 sm:mt-12 sm:gap-5">
           {USE_CASES.map((u) => {
             const m = MOODS.find((x) => x.id === u.mood)!
             return (
-              <li key={u.title} className="group relative overflow-hidden rounded-3xl border border-white/8">
-                <img src={m.image} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105" style={{ objectPosition: '50% 35%' }} />
+              <li key={u.title} className="group relative overflow-hidden rounded-2xl border border-white/8 sm:rounded-3xl">
+                <img
+                  src={m.image}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
+                  style={{ objectPosition: '50% 35%' }}
+                />
                 <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(7_5_10/0.15),rgb(7_5_10/0.92)_75%)]" />
-                <div className="relative flex min-h-60 flex-col justify-end p-6">
-                  <p className="text-xs tracking-[0.25em] uppercase" style={{ color: m.accent }}>
+                <div className="relative flex aspect-[4/5] flex-col justify-end p-3.5 sm:aspect-auto sm:min-h-60 sm:p-6">
+                  <p className="text-[10px] tracking-[0.2em] uppercase sm:text-xs sm:tracking-[0.25em]" style={{ color: m.accent }}>
                     {m.label}
                   </p>
-                  <h3 className="font-display mt-1 text-[1.75rem] leading-tight font-semibold text-cream">{u.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-cream/75">{u.text}</p>
+                  <h3 className="font-display mt-1 text-[1.2rem] leading-[1.1] font-semibold text-cream sm:text-[1.75rem] sm:leading-tight">
+                    {u.title}
+                  </h3>
+                  <p className="mt-1 hidden text-sm leading-relaxed text-cream/75 sm:block">{u.text}</p>
                 </div>
               </li>
             )
@@ -692,18 +829,41 @@ function Sections({
       </section>
 
       <section id="how-it-works" className="safe-px mx-auto max-w-6xl scroll-mt-24 py-16 lg:py-24">
-        <SectionTitle eyebrow="How it works" title={<>Three steps to <span className="gold-text italic">showtime</span></>} />
-        <ol className="mt-12 grid gap-5 lg:grid-cols-3">
+        <SectionTitle
+          eyebrow="How it works"
+          title={
+            <>
+              Three steps to <span className="gold-text italic">showtime</span>
+            </>
+          }
+        />
+        <ol className="relative mt-12 grid gap-10 lg:grid-cols-3 lg:gap-10">
+          {/* the line the three steps sit on */}
+          <span
+            aria-hidden="true"
+            className="absolute top-5 bottom-5 left-5 w-px bg-gradient-to-b from-gold/40 via-gold/20 to-transparent lg:top-5 lg:right-0 lg:bottom-auto lg:left-5 lg:h-px lg:w-auto lg:bg-gradient-to-r"
+          />
           {[
-            { n: 1, icon: Clapperboard, title: 'Create a theatre', text: 'One tap makes a private room on your device — no sign-up, nothing stored on a server.' },
+            {
+              n: 1,
+              icon: Clapperboard,
+              title: 'Create a theatre',
+              text: 'One tap makes a private room on your device — no sign-up, nothing stored on a server.',
+            },
             { n: 2, icon: Link2, title: 'Share your invite', text: 'Send the link, the code or the QR. Only people with it can find the room.' },
-            { n: 3, icon: CirclePlay, title: 'Press play together', text: 'Play, pause and seek stay in step for everyone. Talk, react and chat as you watch.' },
+            {
+              n: 3,
+              icon: CirclePlay,
+              title: 'Press play together',
+              text: 'Play, pause and seek stay in step for everyone. Talk, react and chat as you watch.',
+            },
           ].map((s) => (
-            <li key={s.n} className="relative rounded-3xl border border-gold/15 bg-[#120b0d]/60 p-6">
-              <span className="font-display absolute top-4 right-6 text-6xl text-gold/15">{s.n}</span>
-              <s.icon className="h-8 w-8 text-gold" strokeWidth={1.5} />
-              <h3 className="mt-4 text-lg font-semibold text-cream">{s.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted">{s.text}</p>
+            <li key={s.n} className="relative pl-16 lg:pl-0">
+              <span className="font-display absolute top-0 left-0 flex h-10 w-10 items-center justify-center rounded-full border border-gold/50 bg-[#0d0709] text-lg text-gold-bright lg:static">
+                {s.n}
+              </span>
+              <h3 className="font-display text-[1.6rem] leading-tight font-semibold text-cream lg:mt-6">{s.title}</h3>
+              <p className="mt-2 max-w-[38ch] text-[15px] leading-relaxed text-cream/70">{s.text}</p>
             </li>
           ))}
         </ol>
@@ -727,28 +887,48 @@ function Sections({
       <section id="security" className="safe-px mx-auto max-w-6xl scroll-mt-24 py-16 lg:py-24">
         <SectionTitle
           eyebrow="Security"
-          title={<>Private by <span className="gold-text italic">design</span></>}
+          title={
+            <>
+              Private by <span className="gold-text italic">design</span>
+            </>
+          }
           sub="AuraCinema has no accounts and no database. Here is exactly what protects your theatre — and what it can't do."
         />
-        <ul className="mt-12 grid gap-4 md:grid-cols-2">
+        <ul className="mt-12 grid border-t border-gold/15 md:grid-cols-2 md:gap-x-14">
           {[
-            { icon: ServerOff, title: 'No accounts, no media servers', text: 'Your movies, music, camera and voice go directly between browsers. Nothing is uploaded or recorded by AuraCinema.' },
-            { icon: KeyRound, title: 'The key stays in the link', text: 'Room keys live in the invite link’s #fragment, which browsers never send to the website’s server.' },
-            { icon: Lock, title: 'Encrypted handshake and media', text: 'Connection offers are encrypted with your room key (AES-GCM) before reaching public relays; audio, video and data use WebRTC’s built-in DTLS-SRTP encryption, including through an optional TURN relay.' },
-            { icon: Fingerprint, title: 'Check you’re in the right room', text: 'Everyone sees an emoji fingerprint of the room. If yours match, you share the same key.' },
+            {
+              icon: ServerOff,
+              title: 'No accounts, no media servers',
+              text: 'Your movies, music, camera and voice go directly between browsers. Nothing is uploaded or recorded by AuraCinema.',
+            },
+            {
+              icon: KeyRound,
+              title: 'The key stays in the link',
+              text: 'Room keys live in the invite link’s #fragment, which browsers never send to the website’s server.',
+            },
+            {
+              icon: Lock,
+              title: 'Encrypted handshake and media',
+              text: 'Connection offers are encrypted with your room key (AES-GCM) before reaching public relays; audio, video and data use WebRTC’s built-in DTLS-SRTP encryption, including through an optional TURN relay.',
+            },
+            {
+              icon: Fingerprint,
+              title: 'Check you’re in the right room',
+              text: 'Everyone sees an emoji fingerprint of the room. If yours match, you share the same key.',
+            },
           ].map((s) => (
-            <li key={s.title} className="flex gap-4 rounded-3xl border border-white/8 bg-white/[0.03] p-6">
-              <s.icon className="mt-0.5 h-7 w-7 shrink-0 text-gold" strokeWidth={1.5} />
+            <li key={s.title} className="flex gap-4 border-b border-gold/15 py-6">
+              <s.icon className="mt-1 h-5 w-5 shrink-0 text-gold" strokeWidth={1.6} />
               <div>
                 <h3 className="text-[17px] font-semibold text-cream">{s.title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted">{s.text}</p>
+                <p className="mt-1.5 text-[15px] leading-relaxed text-cream/70">{s.text}</p>
               </div>
             </li>
           ))}
         </ul>
         <p className="mx-auto mt-6 max-w-3xl text-center text-[13px] leading-relaxed text-muted/80">
-          Anyone who has your invite link can join while the theatre is open, so share it only with people you trust. Peers see each other’s network address,
-          as with any peer-to-peer call.
+          Anyone who has your invite link can join while the theatre is open, so share it only with people you trust. Peers see each other’s network
+          address, as with any peer-to-peer call.
         </p>
       </section>
 
@@ -768,6 +948,9 @@ function Sections({
           </div>
           <span className="text-xs text-muted/70">Peer-to-peer · no accounts · no database</span>
         </div>
+        <p className="mx-auto mt-6 max-w-6xl border-t border-white/5 pt-5 text-center text-xs text-muted/70">
+          © {new Date().getFullYear()} AuraCinema. All rights reserved.
+        </p>
       </footer>
     </div>
   )

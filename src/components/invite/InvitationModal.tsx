@@ -1,5 +1,21 @@
 import gsap from 'gsap'
-import { AlertTriangle, ArrowRight, Check, Copy, Link2Off, Loader2, Mic, MicOff, Play, RotateCw, Users, Video, VideoOff, WifiOff, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Copy,
+  Link2Off,
+  Loader2,
+  Mic,
+  MicOff,
+  Play,
+  RotateCw,
+  Users,
+  Video,
+  VideoOff,
+  WifiOff,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AppConfig } from '../../config/appConfig'
 import type { RoomEntry } from '../../hooks/useRoomEntry'
@@ -10,6 +26,7 @@ import { buildTicketLink, parseInviteMeta, recallInviteMeta, rememberInviteMeta 
 import { isRoomOpenElsewhere } from '../../lib/p2p/openRooms'
 import { copyText } from '../../lib/util'
 import CinemaEmblem from '../landing/CinemaEmblem'
+import FitToScreen from '../ui/FitToScreen'
 import CinemaTicket, { type TicketDetails } from './CinemaTicket'
 
 type Props = {
@@ -164,7 +181,13 @@ export default function InvitationModal({ invite, fullNotice, entry, desktop, on
   )
 
   return (
-    <div ref={root} className="fixed inset-0 z-[90] overflow-y-auto overscroll-contain" role="dialog" aria-modal="true" aria-label="Theatre invitation">
+    <div
+      ref={root}
+      className="fixed inset-0 z-[90] overflow-y-auto overscroll-contain"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Theatre invitation"
+    >
       {/* Dimmed theatre + golden spotlight + a few drifting motes */}
       <div data-dim className="fixed inset-0 bg-[#07050a]/80 backdrop-blur-sm" onClick={close} />
       <div
@@ -173,7 +196,11 @@ export default function InvitationModal({ invite, fullNotice, entry, desktop, on
       />
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         {MOTES.map((m, i) => (
-          <span key={i} className="dust" style={{ left: m[0], top: m[1], ['--dur' as string]: `${m[2]}s`, ['--delay' as string]: `${m[3]}s`, ['--dx' as string]: `${m[4]}px` }} />
+          <span
+            key={i}
+            className="dust"
+            style={{ left: m[0], top: m[1], ['--dur' as string]: `${m[2]}s`, ['--delay' as string]: `${m[3]}s`, ['--dx' as string]: `${m[4]}px` }}
+          />
         ))}
       </div>
 
@@ -198,32 +225,41 @@ export default function InvitationModal({ invite, fullNotice, entry, desktop, on
 
         {state === 'ready' && details && (
           <div className={`w-full ${desktop ? 'max-w-[68rem]' : 'max-w-[26rem]'}`}>
-            <div data-ticket>
-              <CinemaTicket
-                {...details}
-                orientation={desktop ? 'horizontal' : 'vertical'}
-                qrRef={qrRef}
-                actions={
-                  <div className="flex flex-col items-center gap-2.5 sm:flex-row sm:justify-center">
-                    {joinButton}
-                    <button className="btn-outline-gold cine-focus w-full px-5 py-3 text-[15px] sm:w-auto" onClick={() => void copyLink()}>
-                      {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {copied ? 'Link copied' : 'Copy Link'}
-                    </button>
-                  </div>
-                }
-              />
-            </div>
+            <FitToScreen availableHeight={() => window.innerHeight - (desktop ? 72 : 88)} minScale={desktop ? 0.55 : 0.8}>
+              <div data-ticket>
+                <CinemaTicket
+                  {...details}
+                  orientation={desktop ? 'horizontal' : 'vertical'}
+                  qrRef={qrRef}
+                  actions={
+                    <div className="flex flex-col items-center gap-2.5 sm:flex-row sm:justify-center">
+                      {joinButton}
+                      <button className="btn-outline-gold cine-focus w-full px-5 py-3 text-[15px] sm:w-auto" onClick={() => void copyLink()}>
+                        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {copied ? 'Link copied' : 'Copy Link'}
+                      </button>
+                    </div>
+                  }
+                />
+              </div>
 
-            <GuestSetup entry={entry} />
+              <GuestSetup entry={entry} />
 
-            <p id="invite-join-status" data-after className="mt-3 min-h-[2.5rem] text-center text-[12px] leading-relaxed text-cream/60" aria-live="polite">
-              {entry.busy
-                ? 'Allow camera & microphone if your browser asks — then the theatre opens and connects you to everyone inside.'
-                : <>
-                    Fingerprint <span className="text-base tracking-widest text-cream">{fingerprint?.join(' ')}</span> — your host should see the same.
-                    Private and peer-to-peer; the key never leaves this link.
-                  </>}
-            </p>
+              <p
+                id="invite-join-status"
+                data-after
+                className="mt-3 min-h-[2.5rem] text-center text-[12px] leading-relaxed text-cream/60"
+                aria-live="polite"
+              >
+                {entry.busy ? (
+                  'Allow camera & microphone if your browser asks — then the theatre opens and connects you to everyone inside.'
+                ) : (
+                  <>
+                    Fingerprint <span className="text-base tracking-widest text-cream">{fingerprint?.join(' ')}</span> — your host should see the
+                    same. Private and peer-to-peer; the key never leaves this link.
+                  </>
+                )}
+              </p>
+            </FitToScreen>
           </div>
         )}
 
@@ -299,8 +335,20 @@ function GuestSetup({ entry }: { entry: RoomEntry }) {
         />
       </label>
       <div className="flex justify-center gap-2">
-        <Toggle on={entry.camOn} onClick={() => void entry.toggleCam()} onIcon={<Video className="h-4 w-4" />} offIcon={<VideoOff className="h-4 w-4" />} label="Camera" />
-        <Toggle on={entry.micOn} onClick={() => void entry.toggleMic()} onIcon={<Mic className="h-4 w-4" />} offIcon={<MicOff className="h-4 w-4" />} label="Mic" />
+        <Toggle
+          on={entry.camOn}
+          onClick={() => void entry.toggleCam()}
+          onIcon={<Video className="h-4 w-4" />}
+          offIcon={<VideoOff className="h-4 w-4" />}
+          label="Camera"
+        />
+        <Toggle
+          on={entry.micOn}
+          onClick={() => void entry.toggleMic()}
+          onIcon={<Mic className="h-4 w-4" />}
+          offIcon={<MicOff className="h-4 w-4" />}
+          label="Mic"
+        />
       </div>
     </div>
   )
@@ -324,7 +372,19 @@ function Toggle({ on, onClick, onIcon, offIcon, label }: { on: boolean; onClick:
 type Action = { label: string; onClick: () => void; icon?: ReactNode; busy?: boolean }
 
 /** Error/edge states share the ticket's material — never revealing room details. */
-function ErrorTicket({ icon, title, text, primary, secondary }: { icon: ReactNode; title: string; text: string; primary: Action; secondary: Action }) {
+function ErrorTicket({
+  icon,
+  title,
+  text,
+  primary,
+  secondary,
+}: {
+  icon: ReactNode
+  title: string
+  text: string
+  primary: Action
+  secondary: Action
+}) {
   return (
     <div
       data-ticket
@@ -333,7 +393,9 @@ function ErrorTicket({ icon, title, text, primary, secondary }: { icon: ReactNod
       style={{ filter: 'drop-shadow(0 0 0.7px #f4d283) drop-shadow(0 0 22px rgb(240 180 80 / 0.22))' }}
     >
       <div className="pointer-events-none absolute inset-[12px] rounded-[14px] border border-gold/35" />
-      <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-gold/40 bg-black/30 text-gold-bright">{icon}</div>
+      <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-gold/40 bg-black/30 text-gold-bright">
+        {icon}
+      </div>
       <h2 className="font-display relative mt-4 text-[2rem] leading-tight font-semibold text-cream">{title}</h2>
       <p className="relative mx-auto mt-2 max-w-sm text-[14px] leading-relaxed text-cream/75">{text}</p>
       <div className="relative mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">

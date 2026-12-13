@@ -2,7 +2,7 @@ import gsap from 'gsap'
 import { Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isSoundOn, onSoundChange, play, setSoundOn } from '../../lib/cinema/sound'
-import CinemaEmblem from './CinemaEmblem'
+import CinemaEmblem from './ClassicEmblem'
 
 const A = '/assets/auracinema/intro'
 
