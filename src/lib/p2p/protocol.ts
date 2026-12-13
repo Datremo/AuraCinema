@@ -122,6 +122,24 @@ export type RoomControlPayload =
   | { type: 'stream-resend'; actorName: string }
   /** "Remove from theatre": clear the shared screen for everyone. */
   | { type: 'clear-stage'; actorName: string }
+  /** Subtitle / audio-track choice for everyone watching this title. */
+  | { type: 'tracks'; actorName: string; choice: TrackChoice }
+
+/**
+ * One device picked subtitles or an audio track and shared it with the room. Embedded
+ * tracks are matched by position + language + label; a subtitle FILE travels as its
+ * text (small: a feature film's .srt is ~100 KB).
+ */
+export type TrackChoice = {
+  title: string
+  kind: 'subs' | 'audio'
+  mode: 'off' | 'embedded' | 'file'
+  index?: number
+  lang?: string
+  label?: string
+  fileName?: string
+  text?: string
+}
 
 /** Action namespaces (Trystero limit: 1–32 bytes each). */
 export const ACTIONS = {

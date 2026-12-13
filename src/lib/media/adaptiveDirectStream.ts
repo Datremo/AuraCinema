@@ -14,9 +14,10 @@ export type StreamQuality = 'auto' | QualityTier
 type TierCaps = { height: number; maxFramerate: number; maxBitrate: number }
 
 export const QUALITY_TIERS: Record<QualityTier, TierCaps> = {
-  '1080p': { height: 1080, maxFramerate: 24, maxBitrate: 3_800_000 },
-  '720p': { height: 720, maxFramerate: 24, maxBitrate: 1_800_000 },
-  '480p': { height: 480, maxFramerate: 20, maxBitrate: 850_000 },
+  // Film needs more bits than a webcam: too little and the encoder smears detail into mush.
+  '1080p': { height: 1080, maxFramerate: 24, maxBitrate: 6_000_000 },
+  '720p': { height: 720, maxFramerate: 24, maxBitrate: 3_000_000 },
+  '480p': { height: 480, maxFramerate: 24, maxBitrate: 1_300_000 },
 }
 const ORDER: QualityTier[] = ['1080p', '720p', '480p']
 
@@ -108,8 +109,9 @@ export class AdaptiveSender {
             e.maxFramerate = caps.maxFramerate
             e.scaleResolutionDownBy = scale
           })
-          // Keep frame rate smooth under pressure; let resolution give way first.
-          ;(params as RTCRtpSendParameters & { degradationPreference?: string }).degradationPreference = 'maintain-framerate'
+          // 'maintain-framerate' let WebRTC shrink a movie to ~240p the moment the encoder
+          // got busy. 'balanced' trades a little of each; our tiers handle real shortages.
+          ;(params as RTCRtpSendParameters & { degradationPreference?: string }).degradationPreference = 'balanced'
           await sender.setParameters(params)
         } catch {
           /* sender not negotiated yet — reapplied on the next connection change */

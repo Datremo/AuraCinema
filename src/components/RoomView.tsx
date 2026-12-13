@@ -1,6 +1,7 @@
-import { BatteryLow, ChevronRight, Clapperboard, FileVideo, Image as ImageIcon, Keyboard, Leaf, Settings, X } from 'lucide-react'
+import { AudioLines, BatteryLow, Captions, ChevronRight, Clapperboard, FileVideo, Image as ImageIcon, Keyboard, Leaf, Settings, X } from 'lucide-react'
 import { markRoomOpen } from '../lib/p2p/openRooms'
 import { rememberSeat } from '../lib/p2p/seat'
+import { openTracksPanel } from '../lib/media/trackShare'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isDark, useCinemaLighting } from '../hooks/useCinemaLighting'
 import { useIsDesktop } from '../hooks/useMediaQuery'
@@ -809,6 +810,30 @@ export default function RoomView({ init, onExit }: Props) {
               >
                 <FileVideo className="h-4 w-4 text-gold" /> Media · movie, music, links, sharing
               </button>
+              {snap.source?.kind === 'local-video' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    className="btn-ghost w-full"
+                    data-haptic="select"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      openTracksPanel('subs')
+                    }}
+                  >
+                    <Captions className="h-4 w-4 text-cyan-300" /> Subtitles
+                  </button>
+                  <button
+                    className="btn-ghost w-full"
+                    data-haptic="select"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      openTracksPanel('audio')
+                    }}
+                  >
+                    <AudioLines className="h-4 w-4 text-cyan-300" /> Audio track
+                  </button>
+                </div>
+              )}
               {snap.source && <RemoveFromTheatre wide />}
               {snap.source && (
                 <button className="btn-ghost w-full" onClick={() => { toggleCinemaView(); setMoreOpen(false) }}>

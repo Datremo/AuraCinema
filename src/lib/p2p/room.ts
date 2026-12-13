@@ -30,6 +30,7 @@ import {
   type PresencePayload,
   type ReactionPayload,
   type RoomControlPayload,
+  type TrackChoice,
   type StreamPreset,
   type StreamStatusPayload,
   type SyncPayload,
@@ -149,6 +150,9 @@ export type MovieDownload = {
   file?: File
 }
 
+/** A shared subtitle / audio choice, as this device received or made it. */
+export type SharedTrack = TrackChoice & { byName: string; mine: boolean; at: number }
+
 /** What a viewer without the file chose for this movie. */
 export type WatchChoice = { title: string; mode: 'stream' | 'download' | 'live' }
 
@@ -188,6 +192,9 @@ export type RoomSnapshot = {
   streamRequest: { name: string; at: number } | null
   /** Host side: this device is sharing its movie file with the room. */
   sharingFile: { title: string; size: number; playable: boolean | undefined } | null
+  /** Subtitles / audio track everyone follows for the current title. */
+  roomSubs: SharedTrack | null
+  roomAudio: SharedTrack | null
 }
 
 export type RoomInit = {
@@ -240,6 +247,9 @@ const HANDSHAKE_GRACE_MS = 20_000
 /** A phone that said it went to the background is not evicted for missing pings. */
 const BACKGROUND_GRACE_MS = 15 * 60_000
 /** Parallel 256 KB requests while downloading a movie from the host. */
+/** A shared subtitle file travels as text over the data channel; real .srt files are far smaller. */
+const MAX_SHARED_SUB_CHARS = 1_500_000
+const stripShared = ({ title, kind, mode, index, lang, label, fileName, text }: SharedTrack): TrackChoice => ({ title, kind, mode, index, lang, label, fileName, text })
 const DOWNLOAD_WINDOW = 6
 /** Images allowed in chat drops (no SVG: it can carry script). */
 const IMAGE_MIME_RE = /^image\/(png|jpeg|gif|webp)$/
@@ -341,6 +351,8 @@ export class RoomController {
       download: null,
       watchChoice: null,
       streamRequest: null,
+      roomSubs: null,
+      roomAudio: null,
       sharingFile: null,
     }
     this.applyTrackEnabled()
@@ -750,6 +762,9 @@ export class RoomController {
       case 'clear-stage':
         this.removeFromTheatreLocal(c.actorName)
         return
+      case 'tracks':
+        this.receiveTrackChoice(c.choice, c.actorName)
+        return
     }
   }
   private byeFrom = new Set<string>()
@@ -897,6 +912,10 @@ export class RoomController {
     this.publishLocalStream(peerId)
     if (this.isAuthority()) this.sendStateTo(peerId)
     if (this.offered) void this.p2pOfferAction.send(this.offered.offer, { target: peerId }).catch(() => {})
+    // Late joiner: the subtitles / audio track this device set for everyone.
+    for (const t of [this.snap.roomSubs, this.snap.roomAudio]) {
+      if (t?.mine && this.isCurrentTitle(t.title)) this.sendControl({ type: 'tracks', actorName: this.snap.displayName, choice: stripShared(t) }, peerId)
+    }
     // Late joiner: forward any live Direct Stream / Tab Cast + its status.
     for (const out of [this.snap.outgoing.media, this.snap.outgoing.cast]) {
       if (!out) continue
@@ -1173,6 +1192,26 @@ export class RoomController {
     }
   }
 
+  /** Subtitles / audio track for everyone watching this title (anyone can set them). */
+  shareTrackChoice(choice: TrackChoice) {
+    if (choice.text && choice.text.length > MAX_SHARED_SUB_CHARS) choice = { ...choice, text: undefined, mode: 'off' }
+    const shared: SharedTrack = { ...choice, byName: this.snap.displayName, mine: true, at: Date.now() }
+    this.set(choice.kind === 'subs' ? { roomSubs: shared } : { roomAudio: shared })
+    this.sendControl({ type: 'tracks', actorName: this.snap.displayName, choice })
+  }
+
+  private receiveTrackChoice(choice: TrackChoice, byName: string) {
+    if (!choice || (choice.kind !== 'subs' && choice.kind !== 'audio') || typeof choice.title !== 'string') return
+    if (typeof choice.text === 'string' && choice.text.length > MAX_SHARED_SUB_CHARS) return
+    const shared: SharedTrack = { ...choice, byName: String(byName).slice(0, 40), mine: false, at: Date.now() }
+    this.set(choice.kind === 'subs' ? { roomSubs: shared } : { roomAudio: shared })
+  }
+
+  private isCurrentTitle(title: string) {
+    const src = this.snap.source
+    return src?.kind === 'local-video' && normalizeTitle(src.title) === normalizeTitle(title)
+  }
+
   /** "Remove from theatre": clears the shared screen for everyone in the room. */
   removeFromTheatre() {
     this.sendControl({ type: 'clear-stage', actorName: this.snap.displayName })
@@ -1314,6 +1353,9 @@ export class RoomController {
     if (this.dl && source?.kind !== 'stream' && !sameTitle(this.dl.offer.title)) this.cancelDownload()
     const choice = this.snap.watchChoice
     if (choice && source?.kind !== 'stream' && !sameTitle(choice.title)) this.set({ watchChoice: null })
+    // Shared subtitles / audio belong to one title.
+    if (this.snap.roomSubs && source?.kind !== 'stream' && !sameTitle(this.snap.roomSubs.title)) this.set({ roomSubs: null })
+    if (this.snap.roomAudio && source?.kind !== 'stream' && !sameTitle(this.snap.roomAudio.title)) this.set({ roomAudio: null })
     this.set({ source, loadedMedia: null })
     this.broadcastPresence()
   }

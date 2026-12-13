@@ -1,20 +1,26 @@
 import { AudioLines, Captions, ListVideo, Loader2, Sparkles, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings, Zap } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useHtmlMediaSync } from '../../hooks/useHtmlMediaSync'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { autoChapters, chapterAt, FrameGrabber, readMediaMeta, type AudioTrackInfo, type Chapter } from '../../lib/media/chapters'
 import { HybridAudio } from '../../lib/media/hybridAudio'
 import { cuesAt, parseSubtitles, type Cue } from '../../lib/media/subtitles'
 import { loadFlag, saveFlag } from '../../lib/storage/prefs'
-import { clamp, formatTime, langName } from '../../lib/util'
+import { clamp, cleanTrackLabel, formatTime, langName, normalizeTitle } from '../../lib/util'
+import { clearPendingPanel, loadShareTracks, saveShareTracks, takePendingPanel, TRACKS_EVENT, type TracksPanel } from '../../lib/media/trackShare'
+import type { TrackChoice } from '../../lib/p2p/protocol'
 import ChapterSeekBar from './ChapterSeekBar'
 import PlayerVolume from './PlayerVolume'
-import { FileRevokedOverlay, Menu, MenuItem, MenuNote, SubtitleTools, type SubSize } from './StageMenus'
+import { FileRevokedOverlay, Menu, MenuItem, MenuNote, ShareTracksToggle, SubtitleTools, type SubSize } from './StageMenus'
+
+type SubTrack = { label: string; cues: Cue[]; text: string; fileName: string }
 
 type Props = {
   file: File
   title: string
   onAdvanced: () => void
+  /** Shared built-in-subtitle picks from before this time don't switch engines (the viewer chose Fast). */
+  sharedSince?: number
   /** The browser couldn't really decode this file → hand over to the Advanced engine. */
   onUnsupported: (reason: string) => void
   /** Probe found the soundtrack undecodable natively (Dolby/DTS): decode it in WASM. */
@@ -56,7 +62,7 @@ const SKIP_SEC = 10
  * browser's media clock — so lip-sync can't drift. Sync with friends is the same
  * SyncEngine every other stage uses.
  */
-export default function NativeMovieStage({ file, title, onAdvanced, onUnsupported, hybridAudio = false }: Props) {
+export default function NativeMovieStage({ file, title, onAdvanced, onUnsupported, hybridAudio = false, sharedSince = 0 }: Props) {
   const { ctl, snap, setSubtitleSink, toast, fullscreen, toggleFullscreen } = useRoomContext()
   const videoRef = useRef<HTMLVideoElement>(null)
   const unsupportedRef = useRef(onUnsupported)
@@ -174,7 +180,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
     ctl.updateOfferInfo(file, { duration, playable: nativeAudioOk })
   }, [ctl, file, duration, nativeAudioOk])
 
-  const pickAudio = (i: number) => {
+  const pickAudio = (i: number, shareIt = true) => {
     const t = audioTracks[i]
     if (!t) return
     if (i === 0 && nativeAudioOk) {
@@ -184,6 +190,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
       setAudioMode('hybrid')
       setAudioTrackId(t.id)
     }
+    if (shareIt) share({ kind: 'audio', mode: 'embedded', index: i, lang: t.language ?? undefined, label: cleanTrackLabel(t.label, t.language, `Track ${i + 1}`) })
     setPanel(null)
   }
   const activeAudio =
@@ -192,9 +199,80 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
   const [waiting, setWaiting] = useState(false)
   const [scrub, setScrub] = useState<number | null>(null)
   const [showUi, setShowUi] = useState(true)
-  const [panel, setPanel] = useState<'audio' | 'subs' | 'chapters' | 'settings' | null>(null)
+  const [panel, setPanel] = useState<'audio' | 'subs' | 'chapters' | 'settings' | null>(takePendingPanel)
   const [revokedAt, setRevokedAt] = useState<number | null>(null)
-  const [subs, setSubs] = useState<{ tracks: { label: string; cues: Cue[] }[]; active: number | null }>({ tracks: [], active: null })
+  const [subs, setSubs] = useState<{ tracks: SubTrack[]; active: number | null }>({ tracks: [], active: null })
+  const [shareTracks, setShareTracks] = useState(loadShareTracks)
+  const share = (choice: Omit<TrackChoice, 'title'>) => {
+    if (shareTracks) ctl.shareTrackChoice({ ...choice, title })
+  }
+  /** Adds a subtitle file's text as a track and turns it on. */
+  const addSubText = (text: string, fileName: string, opts: { share: boolean }) => {
+    const cues = parseSubtitles(text, fileName)
+    if (!cues.length) {
+      toast(`Couldn't read subtitles from ${fileName}`)
+      return false
+    }
+    const label = fileName.replace(/\.[^.]+$/, '')
+    setSubs((s) => {
+      const existing = s.tracks.findIndex((t) => t.label === label)
+      if (existing >= 0) return { ...s, active: existing }
+      return { tracks: [...s.tracks, { label, cues, text, fileName }], active: s.tracks.length }
+    })
+    if (opts.share) share({ kind: 'subs', mode: 'file', fileName, label, text })
+    return true
+  }
+  const pickSubIndex = (i: number | null) => {
+    setSubs((s) => ({ ...s, active: i }))
+    const t = i != null ? subs.tracks[i] : null
+    share(t ? { kind: 'subs', mode: 'file', fileName: t.fileName, label: t.label, text: t.text } : { kind: 'subs', mode: 'off' })
+  }
+
+  // ── Shared subtitles / audio from someone in the room ──
+  const roomSubs = snap.roomSubs && normalizeTitle(snap.roomSubs.title) === normalizeTitle(title) ? snap.roomSubs : null
+  const roomAudio = snap.roomAudio && normalizeTitle(snap.roomAudio.title) === normalizeTitle(title) ? snap.roomAudio : null
+  const appliedSubs = useRef(0)
+  useEffect(() => {
+    if (!roomSubs || appliedSubs.current === roomSubs.at) return
+    appliedSubs.current = roomSubs.at
+    if (roomSubs.mode === 'embedded') {
+      if (roomSubs.at <= sharedSince) return
+      // Built-in subtitles need the Advanced engine; it picks the same track on arrival.
+      toast(`${roomSubs.mine ? 'Showing' : `${roomSubs.byName} turned on`} ${roomSubs.label || 'built-in subtitles'} — opening the Advanced engine`)
+      onAdvanced()
+      return
+    }
+    // Applying a choice made on another device (an external event), once per choice.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (roomSubs.mode === 'off') setSubs((s) => ({ ...s, active: null }))
+    else if (roomSubs.text && roomSubs.fileName) addSubText(roomSubs.text, roomSubs.fileName, { share: false })
+    if (!roomSubs.mine) toast(roomSubs.mode === 'off' ? `${roomSubs.byName} turned subtitles off for everyone` : `${roomSubs.byName} turned on ${roomSubs.label || 'subtitles'} for everyone`)
+  }, [roomSubs]) // eslint-disable-line react-hooks/exhaustive-deps -- applies each shared choice once
+  const appliedAudio = useRef(0)
+  useEffect(() => {
+    if (!roomAudio || !audioTracks.length || appliedAudio.current === roomAudio.at) return
+    appliedAudio.current = roomAudio.at
+    const byIndex = roomAudio.index != null ? audioTracks[roomAudio.index] : undefined
+    let i = byIndex && (!roomAudio.lang || byIndex.language === roomAudio.lang) ? roomAudio.index! : -1
+    if (i < 0) i = audioTracks.findIndex((t) => roomAudio.lang && t.language === roomAudio.lang)
+    if (i < 0 && byIndex) i = roomAudio.index!
+    if (i < 0) return
+    pickAudio(i, false)
+    if (!roomAudio.mine) toast(`${roomAudio.byName} switched the audio to ${roomAudio.label || 'another track'} for everyone`)
+  }, [roomAudio, audioTracks]) // eslint-disable-line react-hooks/exhaustive-deps -- applies each shared choice once
+  const addSubTextRef = useRef(addSubText)
+  useEffect(() => {
+    addSubTextRef.current = addSubText
+  })
+  // Phones: the bottom sheet's Subtitles / Audio buttons open these panels.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      clearPendingPanel()
+      setPanel((e as CustomEvent<TracksPanel>).detail)
+    }
+    window.addEventListener(TRACKS_EVENT, onOpen)
+    return () => window.removeEventListener(TRACKS_EVENT, onOpen)
+  }, [])
   const [cue, setCue] = useState('')
   const [delayMs, setDelayMs] = useState(0)
   const [subSize, setSubSize] = useState<SubSize>('M')
@@ -317,13 +395,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
   useEffect(() => {
     setSubtitleSink((sub) => {
       void sub.text().then((text) => {
-        const cues = parseSubtitles(text, sub.name)
-        if (!cues.length) {
-          toast(`Couldn't read subtitles from ${sub.name}`)
-          return
-        }
-        setSubs((s) => ({ tracks: [...s.tracks, { label: sub.name.replace(/\.[^.]+$/, ''), cues }], active: s.tracks.length }))
-        toast(`Subtitles loaded: ${sub.name}`)
+        if (addSubTextRef.current(text, sub.name, { share: true })) toast(`Subtitles loaded: ${sub.name}`)
       })
     })
     return () => setSubtitleSink(null)
@@ -347,11 +419,11 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
     return () => cancelAnimationFrame(raf)
   }, [subs, delayMs])
 
-  const poke = useCallback(() => {
+  const poke = () => {
     setShowUi(true)
     if (hideTimer.current) clearTimeout(hideTimer.current)
     hideTimer.current = setTimeout(() => setShowUi(false), 2800)
-  }, [])
+  }
   useEffect(() => () => {
     if (hideTimer.current) clearTimeout(hideTimer.current)
   }, [])
@@ -468,7 +540,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
 
       {/* Bottom control bar */}
       <div
-        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-10 pb-2 transition-opacity duration-300 sm:px-4 ${
+        className={`absolute inset-x-0 bottom-0 ${panel ? 'z-40' : 'z-20'} bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-10 pb-2 transition-opacity duration-300 sm:px-4 ${
           visible ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
@@ -536,11 +608,12 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
           </button>
           {panel === 'subs' && (
             <Menu align="right">
-              <MenuItem active={subs.active == null} onClick={() => setSubs((s) => ({ ...s, active: null }))}>
+              <ShareTracksToggle on={shareTracks} onChange={(v) => { setShareTracks(v); saveShareTracks(v) }} />
+              <MenuItem active={subs.active == null} onClick={() => pickSubIndex(null)}>
                 Off
               </MenuItem>
               {subs.tracks.map((t, i) => (
-                <MenuItem key={i} active={subs.active === i} onClick={() => setSubs((s) => ({ ...s, active: i }))}>
+                <MenuItem key={i} active={subs.active === i} onClick={() => pickSubIndex(i)}>
                   {t.label}
                 </MenuItem>
               ))}
@@ -554,11 +627,7 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
                     const f = e.target.files?.[0]
                     e.target.value = ''
                     if (f) {
-                      void f.text().then((text) => {
-                        const cues = parseSubtitles(text, f.name)
-                        if (!cues.length) return toast(`Couldn't read subtitles from ${f.name}`)
-                        setSubs((s) => ({ tracks: [...s.tracks, { label: f.name.replace(/\.[^.]+$/, ''), cues }], active: s.tracks.length }))
-                      })
+                      void f.text().then((text) => addSubText(text, f.name, { share: true }))
                     }
                   }}
                 />
@@ -589,10 +658,11 @@ export default function NativeMovieStage({ file, title, onAdvanced, onUnsupporte
           </button>
           {panel === 'audio' && (
             <Menu align="right">
+              <ShareTracksToggle on={shareTracks} onChange={(v) => { setShareTracks(v); saveShareTracks(v) }} />
               {audioTracks.length ? (
                 audioTracks.map((t, i) => (
                   <MenuItem key={t.id} active={activeAudio === i} onClick={() => pickAudio(i)}>
-                    {t.label || langName(t.language) || `Track ${i + 1}`}
+                    {cleanTrackLabel(t.label, t.language, `Track ${i + 1}`)}
                     <span className="ml-1.5 text-[11px] text-slate-500">
                       {CODEC_NAME[t.codec] ?? t.codec.toUpperCase()} · {channelName(t.channels)}
                     </span>

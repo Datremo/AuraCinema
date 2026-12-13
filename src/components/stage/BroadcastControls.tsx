@@ -56,7 +56,7 @@ export default function BroadcastControls() {
       {snap.sharingFile && !media && (
         <span className="pill border-gold/25 bg-gold/[0.06] text-gold-bright" title="Friends without this movie can stream your original file or download it, then everyone plays in sync">
           <Share2 className="h-3 w-3" /> Sharing your file · {formatBytes(snap.sharingFile.size)}
-          {snap.sharingFile.playable === false ? ' · friends download it' : ' · friends stream or download it'}
+          {' · friends stream or download it'}
         </span>
       )}
       {(hasLocalMedia || media) && (
@@ -182,7 +182,7 @@ function ViewerWatchMode() {
           <button
             role="radio"
             aria-checked={mode === 'stream'}
-            disabled={!offer || offer.playable === false}
+            disabled={!offer}
             className={`rounded-full px-3 py-1 disabled:opacity-40 ${mode === 'stream' ? 'bg-white/15 text-white' : 'text-slate-400 hover:text-slate-200'}`}
             onClick={() => {
               if (live) ctl.clearSource()

@@ -23,7 +23,9 @@ export default function WatchChooser({ source, variant = 'stage', onDone }: { so
   const offer = snap.p2pOffer && normalizeTitle(snap.p2pOffer.title) === normalizeTitle(source.title) ? snap.p2pOffer : null
   const dl = snap.download && offer && snap.download.streamId === offer.streamId ? snap.download : null
   const host = source.announcedBy ?? (offer ? snap.peers[offer.peerId]?.presence?.displayName : null) ?? 'A friend'
-  const canStream = !!offer && offer.playable !== false
+  // Every format streams now: files this browser can't play as-is go to the Advanced engine.
+  const canStream = !!offer
+  const heavy = offer?.playable === false
   const liveOn = Object.values(snap.broadcasts).some((b) => b.kind === 'media-stream' && b.status?.status !== 'stopped')
 
   const choose = (mode: 'stream' | 'download') => {
@@ -72,9 +74,9 @@ export default function WatchChooser({ source, variant = 'stage', onDone }: { so
                   body={
                     !offer
                       ? `Waiting for ${host} to share the file…`
-                      : canStream
-                        ? `Plays ${host}'s original file as it arrives — full quality, nothing re-encoded. Needs a steady connection.`
-                        : "This file's format can't play while it streams. Download it instead — your player handles any format."
+                      : heavy
+                        ? `Plays ${host}'s original file as it arrives, in the Advanced engine (this format needs it) — exactly their quality, built-in subtitles and audio languages. Uses no storage on this device.`
+                        : `Plays ${host}'s original file as it arrives — exactly their quality, nothing re-encoded. Uses no storage on this device.`
                   }
                   disabled={!canStream}
                   recommended={canStream}
@@ -176,7 +178,7 @@ export function DownloadProgress({ compact = false }: { compact?: boolean }) {
   if (!dl) return null
   const pct = dl.size ? Math.min(100, (dl.received / dl.size) * 100) : 0
   const eta = dl.bps > 0 && dl.status === 'downloading' ? (dl.size - dl.received) / dl.bps : null
-  const canStream = snap.p2pOffer?.streamId === dl.streamId && snap.p2pOffer.playable !== false
+  const canStream = snap.p2pOffer?.streamId === dl.streamId
   return (
     <div className={`${compact ? '' : 'mt-4'} rounded-2xl border border-gold/25 bg-black/30 p-3.5`}>
       <div className="flex items-center gap-2 text-sm">

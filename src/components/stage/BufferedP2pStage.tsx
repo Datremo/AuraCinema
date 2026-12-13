@@ -1,4 +1,4 @@
-import { Download, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Wifi } from 'lucide-react'
+import { Captions, Download, Loader2, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Wifi } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useHtmlMediaSync } from '../../hooks/useHtmlMediaSync'
 import PlayerVolume from './PlayerVolume'
@@ -8,15 +8,16 @@ import { autoChapters, chapterAt } from '../../lib/media/chapters'
 import type { BufferedOffer } from '../../lib/p2p/protocol'
 import { clamp, formatTime } from '../../lib/util'
 import ChapterSeekBar from './ChapterSeekBar'
+import { TRACKS_EVENT } from '../../lib/media/trackShare'
 
-type Props = { offer: BufferedOffer & { peerId: string }; title: string; fallback: React.ReactNode }
+type Props = { offer: BufferedOffer & { peerId: string }; title: string; fallback: React.ReactNode; onAdvanced?: () => void }
 
 /**
  * Viewer without the file: plays the host's original file bytes over the encrypted P2P
  * data channel (no re-encoding, host stays cool), through our Service Worker range
- * server, with ~20 s read-ahead in RAM. Sync is the normal Sync Mode engine.
+ * server, with ~60 s read-ahead in RAM. Sync is the normal Sync Mode engine.
  */
-export default function BufferedP2pStage({ offer, title, fallback }: Props) {
+export default function BufferedP2pStage({ offer, title, fallback, onAdvanced }: Props) {
   const { ctl, snap, fullscreen, toggleFullscreen, toast } = useRoomContext()
   const dl = snap.download?.streamId === offer.streamId ? snap.download : null
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -89,6 +90,14 @@ export default function BufferedP2pStage({ offer, title, fallback }: Props) {
 
   const chapters = useMemo(() => autoChapters(duration), [duration])
 
+  // Phone sheet's Subtitles / Audio buttons: the Advanced engine has those panels (it opens them on arrival).
+  useEffect(() => {
+    if (!onAdvanced) return
+    const go = () => onAdvanced()
+    window.addEventListener(TRACKS_EVENT, go)
+    return () => window.removeEventListener(TRACKS_EVENT, go)
+  }, [onAdvanced])
+
   const poke = () => {
     setShowUi(true)
     if (hideTimer.current) clearTimeout(hideTimer.current)
@@ -155,6 +164,16 @@ export default function BufferedP2pStage({ offer, title, fallback }: Props) {
             title="Copy the movie to this device in the background; playback switches to your copy when it's done (smoothest, perfect sync)"
           >
             <Download className="h-3.5 w-3.5" /> Download for smooth playback
+          </button>
+        )}
+        {onAdvanced && (
+          <button
+            className="pill glass text-slate-200 hover:bg-white/10"
+            onClick={onAdvanced}
+            title="Built-in subtitles and other audio languages: plays the same stream in the Advanced engine"
+            data-haptic="select"
+          >
+            <Captions className="h-3.5 w-3.5 text-cyan-300" /> Subtitles & audio
           </button>
         )}
         <button className="pill glass text-slate-300 hover:bg-white/10" onClick={() => ctl.setWatchChoice(null)} title="Choose another way to watch">

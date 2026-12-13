@@ -125,3 +125,16 @@ export function FileRevokedOverlay({ fileName, atLabel, onFile }: { fileName: st
     </div>
   )
 }
+
+/** "Same for everyone": subtitle / audio picks here are applied on every screen. */
+export function ShareTracksToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="mb-1 flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-slate-200">
+      <span>
+        Same for everyone
+        <span className="block text-[10px] text-slate-500">{on ? 'Your pick shows on every screen' : 'Only on this device'}</span>
+      </span>
+      <input type="checkbox" className="h-4 w-4 accent-cyan-400" checked={on} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  )
+}

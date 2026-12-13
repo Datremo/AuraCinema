@@ -1,18 +1,25 @@
 import { AudioLines, Captions, Cpu, Leaf, Loader2, Sparkles, Zap } from 'lucide-react'
 import type { MoviElement } from 'movi-player/element'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRoomContext } from '../../hooks/useRoomContext'
 import { probeNativePlayback, type ProbeResult } from '../../lib/media/nativeProbe'
 import type { PlayerAdapter, StageSource } from '../../lib/media/types'
-import { formatTime, langName, normalizeTitle } from '../../lib/util'
+import { cleanTrackLabel, formatTime, normalizeTitle } from '../../lib/util'
+import { BufferedP2pViewer, P2pMoviSource } from '../../lib/media/bufferedP2pStream'
+import type { BufferedOffer, TrackChoice } from '../../lib/p2p/protocol'
+import { clearPendingPanel, loadShareTracks, saveShareTracks, takePendingPanel, TRACKS_EVENT, type TracksPanel } from '../../lib/media/trackShare'
+import { blockMoviWebFont } from '../../lib/media/moviPrivacy'
 import BufferedP2pStage from './BufferedP2pStage'
 import WatchChooser from './WatchChooser'
 import NativeMovieStage from './NativeMovieStage'
-import { FileRevokedOverlay, Menu, MenuItem, MenuNote, SubtitleTools, type SubSize } from './StageMenus'
+import { FileRevokedOverlay, Menu, MenuItem, MenuNote, ShareTracksToggle, SubtitleTools, type SubSize } from './StageMenus'
 
 type Props = { source: Extract<StageSource, { kind: 'local-video' }> }
 
-type TrackOption = { id: number; label: string; active: boolean }
+type TrackOption = { id: number; label: string; lang?: string; active: boolean }
+
+/** The movie the Advanced engine reads: a file on this device, or the host's file over P2P. */
+type MoviMedia = { file: File } | { source: P2pMoviSource; key: string }
 
 const SUB_SIZE: Record<SubSize, number> = { S: 0.8, M: 1, L: 1.35 }
 /** movi-player's own default read-ahead for byte-range sources (MB). */
@@ -36,18 +43,70 @@ export default function LocalMovieStage({ source }: Props) {
     // No copy here: stream the host's original bytes, download them, or pick our own copy.
     const offer = snap.p2pOffer && normalizeTitle(snap.p2pOffer.title) === normalizeTitle(source.title) ? snap.p2pOffer : null
     const choice = snap.watchChoice && normalizeTitle(snap.watchChoice.title) === normalizeTitle(source.title) ? snap.watchChoice.mode : null
-    if (offer && choice === 'stream' && offer.playable !== false) {
-      return <BufferedP2pStage key={offer.streamId} offer={offer} title={source.title} fallback={<WatchChooser source={source} />} />
-    }
+    if (offer && choice === 'stream') return <StreamGate key={offer.streamId} offer={offer} title={source.title} source={source} />
     return <WatchChooser source={source} />
   }
   return <EngineGate key={`${source.file.name}:${source.file.size}`} file={source.file} title={source.title} />
 }
 
+/**
+ * Streaming the host's original file. Files this browser plays by itself go through the
+ * light <video> path; everything else — or anyone who wants built-in subtitles / other
+ * audio languages — gets the Advanced engine, fed by the same P2P read-ahead.
+ */
+function StreamGate({ offer, title, source }: { offer: BufferedOffer & { peerId: string }; title: string; source: Props['source'] }) {
+  const { ctl, snap, toast } = useRoomContext()
+  const [advanced, setAdvanced] = useState(offer.playable === false)
+  const sharedNeedsAdvanced = needsAdvanced(snap.roomSubs, title) || needsAdvanced(snap.roomAudio, title)
+  const goAdvanced = advanced || sharedNeedsAdvanced
+  const announced = useRef(false)
+  useEffect(() => {
+    if (sharedNeedsAdvanced && !advanced && !announced.current) {
+      announced.current = true
+      toast('Switched to the Advanced engine to show the shared subtitles / audio')
+    }
+  }, [sharedNeedsAdvanced, advanced, toast])
+  const switchTo = (next: boolean) => {
+    const t = ctl.sync.getAdapter()?.getCurrentTime() ?? 0
+    if (t > 1) ctl.setPendingResume({ sourceType: 'local-video', urlOrFileName: offer.name, title, timeSec: t })
+    setAdvanced(next)
+  }
+  if (!goAdvanced)
+    return <BufferedP2pStage offer={offer} title={title} fallback={<WatchChooser source={source} />} onAdvanced={() => switchTo(true)} />
+  return <StreamedMovi offer={offer} title={title} canFast={offer.playable !== false && !sharedNeedsAdvanced} onFast={() => switchTo(false)} />
+}
+
+function StreamedMovi({ offer, title, canFast, onFast }: { offer: BufferedOffer & { peerId: string }; title: string; canFast: boolean; onFast: () => void }) {
+  const { ctl } = useRoomContext()
+  const media = useMemo(() => {
+    const viewer = new BufferedP2pViewer(offer, (o, n, signal) => ctl.fetchP2pChunk(offer.peerId, offer.streamId, o, n, signal))
+    return { viewer, media: { source: new P2pMoviSource(viewer), key: `p2p:${offer.streamId}` } satisfies MoviMedia }
+  }, [offer, ctl])
+  useEffect(() => () => media.viewer.dispose(), [media])
+  return (
+    <MoviStage
+      media={media.media}
+      title={title}
+      canFast={canFast}
+      whyAdvanced={offer.playable === false ? 'Your browser can’t play this file by itself' : null}
+      onFast={onFast}
+      streamedFrom={offer.name}
+    />
+  )
+}
+
+/** A shared choice the light <video> path can't show (built-in subtitles, another audio language). */
+const needsAdvanced = (t: { title: string; mode: string; kind: string; index?: number } | null, title: string) =>
+  !!t && normalizeTitle(t.title) === normalizeTitle(title) && (t.kind === 'subs' ? t.mode === 'embedded' || t.mode === 'file' : t.mode === 'embedded' && (t.index ?? 0) > 0)
+
 function EngineGate({ file, title }: { file: File; title: string }) {
   const { ctl, toast } = useRoomContext()
   const [probe, setProbe] = useState<{ file: File; result: ProbeResult } | null>(null)
   const [override, setOverride] = useState<'native' | 'movi' | null>(null)
+  // Stable identity: a new object would make the player re-open the file on every render.
+  const media = useMemo(() => ({ file }), [file])
+  /** When the viewer last chose the Fast engine themselves: older shared picks don't pull them back. */
+  const [fastSince, setFastSince] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -61,6 +120,7 @@ function EngineGate({ file, title }: { file: File; title: string }) {
   const switchTo = (engine: 'native' | 'movi') => {
     const t = ctl.sync.getAdapter()?.getCurrentTime() ?? 0
     if (t > 1) ctl.setPendingResume({ sourceType: 'local-video', urlOrFileName: file.name, title, timeSec: t })
+    if (engine === 'native') setFastSince(Date.now())
     setOverride(engine)
   }
 
@@ -79,6 +139,7 @@ function EngineGate({ file, title }: { file: File; title: string }) {
       <NativeMovieStage
         file={file}
         title={title}
+        sharedSince={fastSince}
         hybridAudio={result?.audio === 'hybrid'}
         onAdvanced={() => switchTo('movi')}
         onUnsupported={(reason) => {
@@ -89,7 +150,7 @@ function EngineGate({ file, title }: { file: File; title: string }) {
     )
   return (
     <MoviStage
-      file={file}
+      media={media}
       title={title}
       canFast={!!result?.native}
       whyAdvanced={result?.native ? null : (result?.reason ?? null)}
@@ -98,9 +159,10 @@ function EngineGate({ file, title }: { file: File; title: string }) {
   )
 }
 
-type MoviProps = { file: File; title: string; canFast: boolean; whyAdvanced: string | null; onFast: () => void }
+type MoviProps = { media: MoviMedia; title: string; canFast: boolean; whyAdvanced: string | null; onFast: () => void; streamedFrom?: string }
 
-function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
+function MoviStage({ media, title, canFast, whyAdvanced, onFast, streamedFrom }: MoviProps) {
+  const file = 'file' in media ? media.file : null
   const { ctl, snap, setSubtitleSink, toast } = useRoomContext()
   const cool = snap.coolMode
   const hostRef = useRef<HTMLDivElement>(null)
@@ -111,7 +173,9 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
   const [subTracks, setSubTracks] = useState<TrackOption[]>([])
   const [externalSubs, setExternalSubs] = useState<{ lang: string; label: string; active: boolean }[]>([])
   const [ambient, setAmbient] = useState(true)
-  const [panel, setPanel] = useState<'audio' | 'subs' | null>(null)
+  // Opened straight away when a phone's Subtitles / Audio button brought us here.
+  const [panel, setPanel] = useState<'audio' | 'subs' | null>(takePendingPanel)
+  const [readyTick, setReadyTick] = useState(0)
   const subInputRef = useRef<HTMLInputElement>(null)
   // Subtitle comfort: delay nudges, size, extra lift above movi's own control bar.
   const [subDelayMs, setSubDelayMs] = useState(0)
@@ -122,6 +186,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
   const padOrig = useRef<((px: number) => void) | null>(null)
   // filerevoked recovery: position at the moment the browser dropped file access.
   const [revokedAt, setRevokedAt] = useState<number | null>(null)
+  const addSubFileRef = useRef<(f: File) => Promise<void>>(async () => {})
 
   useEffect(() => {
     let cancelled = false
@@ -138,14 +203,16 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
       setAudioTracks(
         player.getAudioTracks().map((t, i) => ({
           id: t.id,
-          label: t.label || langName(t.language) || `Track ${i + 1}`,
+          label: cleanTrackLabel(t.label, t.language, `Track ${i + 1}`),
+          lang: t.language,
           active: activeAudio === t.id,
         })),
       )
       setSubTracks((prev) =>
         player.getSubtitleTracks().map((t, i) => ({
           id: t.id,
-          label: t.label || langName(t.language) || `Subtitle ${i + 1}`,
+          label: cleanTrackLabel(t.label, t.language, `Subtitle ${i + 1}`),
+          lang: t.language,
           active: prev.find((p) => p.id === t.id)?.active ?? false,
         })),
       )
@@ -155,6 +222,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
     void (async () => {
       try {
         await import('movi-player/element') // registers <movi-player>; lazy so the lobby stays light
+        blockMoviWebFont()
       } catch {
         if (!cancelled) setError('Could not load the movie engine.')
         return
@@ -200,8 +268,8 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
         el.setSubtitleDelay(subPrefs.current.delayMs / 1000)
         el.subtitleSize = SUB_SIZE[subPrefs.current.size]
         ctl.setCaptureTarget({ type: 'movi', el })
-        // Needs the Advanced engine here, so friends' browsers can't stream it as-is either.
-        ctl.updateOfferInfo(file, { duration: el.duration || 0 })
+        if (file) ctl.updateOfferInfo(file, { duration: el.duration || 0 })
+        setReadyTick((n) => n + 1)
         adapter = {
           kind: 'local-video',
           supportsFineRate: true,
@@ -251,18 +319,13 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
         }
       })
 
-      // Zero upload, zero RAM spike: movi-player reads the File in small slices on demand.
-      el.setFile(file)
+      // Zero upload, zero RAM spike: movi-player reads the File (or the host's file over
+      // P2P) in small slices on demand.
+      if ('file' in media) el.setFile(media.file)
+      else el.sourceAdapter = media.source
     })()
 
-    setSubtitleSink((sub) => {
-      const el = elRef.current
-      if (!el) return
-      void el.addSubtitleFile(sub, sub.name.replace(/\.[^.]+$/, '')).then((ok) => {
-        toast(ok ? `Subtitles loaded: ${sub.name}` : `Couldn't read ${sub.name}`)
-        setExternalSubs(el.getSubtitleLangs().map((s) => ({ lang: s.lang, label: s.label, active: s.active })))
-      })
-    })
+    setSubtitleSink((sub) => void addSubFileRef.current(sub))
 
     return () => {
       cancelled = true
@@ -276,19 +339,95 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
       if (el) {
         try {
           el.pause()
-          el.setFile(null)
+          if ('file' in media) el.setFile(null)
+          else el.sourceAdapter = null
         } catch {
           /* already torn down */
         }
         el.remove()
       }
     }
-  }, [file, title, ctl, setSubtitleSink, toast])
+  }, [media, file, title, ctl, setSubtitleSink, toast])
 
   // Friends' browsers can stream this file as-is only if this browser could (Fast engine).
   useEffect(() => {
-    if (!loading) ctl.updateOfferInfo(file, { playable: canFast })
+    if (!loading && file) ctl.updateOfferInfo(file, { playable: canFast })
   }, [ctl, file, canFast, loading])
+
+  // ── Shared subtitles / audio: follow what someone set for everyone ──
+  const [shareTracks, setShareTracks] = useState(loadShareTracks)
+  const applied = useRef({ subs: 0, audio: 0 })
+  const roomSubs = snap.roomSubs && normalizeTitle(snap.roomSubs.title) === normalizeTitle(title) ? snap.roomSubs : null
+  const roomAudio = snap.roomAudio && normalizeTitle(snap.roomAudio.title) === normalizeTitle(title) ? snap.roomAudio : null
+  useEffect(() => {
+    const el = elRef.current
+    const player = el?.player
+    if (!el || !player || loading || !roomSubs || applied.current.subs === roomSubs.at) return
+    applied.current.subs = roomSubs.at
+    void (async () => {
+      try {
+        let activeId: number | null = null
+        if (roomSubs.mode === 'off') {
+          await el.selectSubtitleLang(null)
+          await player.selectSubtitleTrack(null)
+        } else if (roomSubs.mode === 'embedded') {
+          const tracks = player.getSubtitleTracks()
+          const byIndex = roomSubs.index != null ? tracks[roomSubs.index] : undefined
+          const pick =
+            (byIndex && (!roomSubs.lang || byIndex.language === roomSubs.lang) ? byIndex : undefined) ??
+            tracks.find((t) => roomSubs.lang && t.language === roomSubs.lang) ??
+            byIndex
+          if (!pick) return
+          await el.selectSubtitleLang(null)
+          await player.selectSubtitleTrack(pick.id)
+          activeId = pick.id
+        } else if (roomSubs.text && roomSubs.fileName) {
+          const label = roomSubs.label || roomSubs.fileName.replace(/\.[^.]+$/, '')
+          let entry = el.getSubtitleLangs().find((s) => s.label === label)
+          if (!entry) {
+            await el.addSubtitleFile(new File([roomSubs.text], roomSubs.fileName), label)
+            entry = el.getSubtitleLangs().find((s) => s.label === label)
+          }
+          if (!entry) return
+          await player.selectSubtitleTrack(null)
+          await el.selectSubtitleLang(entry.lang)
+        }
+        setSubTracks((ts) => ts.map((t) => ({ ...t, active: t.id === activeId })))
+        setExternalSubs(el.getSubtitleLangs().map((s) => ({ lang: s.lang, label: s.label, active: s.active })))
+        if (!roomSubs.mine) toast(roomSubs.mode === 'off' ? `${roomSubs.byName} turned subtitles off for everyone` : `${roomSubs.byName} turned on ${roomSubs.label || 'subtitles'} for everyone`)
+      } catch {
+        /* track went away */
+      }
+    })()
+  }, [roomSubs, loading, readyTick, toast])
+  useEffect(() => {
+    const el = elRef.current
+    const player = el?.player
+    if (!el || !player || loading || !roomAudio || applied.current.audio === roomAudio.at) return
+    applied.current.audio = roomAudio.at
+    const tracks = player.getAudioTracks()
+    const byIndex = roomAudio.index != null ? tracks[roomAudio.index] : undefined
+    const pick = (byIndex && (!roomAudio.lang || byIndex.language === roomAudio.lang) ? byIndex : undefined) ?? tracks.find((t) => roomAudio.lang && t.language === roomAudio.lang) ?? byIndex
+    if (pick && player.selectAudioTrack(pick.id)) {
+      setAudioTracks((ts) => ts.map((t) => ({ ...t, active: t.id === pick.id })))
+      if (!roomAudio.mine) toast(`${roomAudio.byName} switched the audio to ${roomAudio.label || 'another track'} for everyone`)
+    }
+  }, [roomAudio, loading, readyTick, toast])
+
+  /** Tell everyone (when "Same for everyone" is on). */
+  const share = (choice: Omit<TrackChoice, 'title'>) => {
+    if (shareTracks) ctl.shareTrackChoice({ ...choice, title })
+  }
+  // Phones: the Subtitles / Audio buttons in the bottom sheet open these panels.
+  useEffect(() => {
+    if (loading) return
+    const onOpen = (e: Event) => {
+      clearPendingPanel()
+      setPanel((e as CustomEvent<TracksPanel>).detail)
+    }
+    window.addEventListener(TRACKS_EVENT, onOpen)
+    return () => window.removeEventListener(TRACKS_EVENT, onOpen)
+  }, [loading])
 
   // Cool Mode: no ambient glow, small read-ahead buffer. Restored when it turns off.
   useEffect(() => {
@@ -325,7 +464,11 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
 
   const pickAudio = (id: number) => {
     const ok = elRef.current?.player?.selectAudioTrack(id)
-    if (ok) setAudioTracks((ts) => ts.map((t) => ({ ...t, active: t.id === id })))
+    if (ok) {
+      setAudioTracks((ts) => ts.map((t) => ({ ...t, active: t.id === id })))
+      const i = audioTracks.findIndex((t) => t.id === id)
+      share({ kind: 'audio', mode: 'embedded', index: i, lang: audioTracks[i]?.lang, label: audioTracks[i]?.label })
+    }
     setPanel(null)
   }
 
@@ -336,6 +479,8 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
     await el.player.selectSubtitleTrack(id)
     setSubTracks((ts) => ts.map((t) => ({ ...t, active: t.id === id })))
     setExternalSubs((s) => s.map((x) => ({ ...x, active: false })))
+    const i = subTracks.findIndex((t) => t.id === id)
+    share(id == null ? { kind: 'subs', mode: 'off' } : { kind: 'subs', mode: 'embedded', index: i, lang: subTracks[i]?.lang, label: subTracks[i]?.label })
     setPanel(null)
   }
 
@@ -346,8 +491,31 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
     await el.selectSubtitleLang(lang)
     setSubTracks((ts) => ts.map((t) => ({ ...t, active: false })))
     setExternalSubs(el.getSubtitleLangs().map((s) => ({ lang: s.lang, label: s.label, active: s.active })))
+    const f = subFiles.current.get(lang)
+    if (f) share({ kind: 'subs', mode: 'file', fileName: f.name, label: f.label, text: f.text })
     setPanel(null)
   }
+
+  /** Subtitle files added here, kept as text so they can be shared with everyone. */
+  const subFiles = useRef(new Map<string, { name: string; label: string; text: string }>())
+  const addSubFile = async (f: File) => {
+    const el = elRef.current
+    if (!el) return
+    const label = f.name.replace(/\.[^.]+$/, '')
+    const ok = await el.addSubtitleFile(f, label)
+    toast(ok ? `Subtitles loaded: ${f.name}` : `Couldn't read ${f.name}`)
+    const langs = el.getSubtitleLangs()
+    setExternalSubs(langs.map((s) => ({ lang: s.lang, label: s.label, active: s.active })))
+    const entry = langs.find((s) => s.label === label)
+    if (ok && entry) {
+      const text = await f.text().catch(() => '')
+      if (text) subFiles.current.set(entry.lang, { name: f.name, label, text })
+      if (entry.active && text) share({ kind: 'subs', mode: 'file', fileName: f.name, label, text })
+    }
+  }
+  useEffect(() => {
+    addSubFileRef.current = addSubFile
+  })
 
   return (
     <div className="relative h-full w-full">
@@ -371,7 +539,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
 
       {/* Track + glow controls (top-left, clear of movi's own bottom bar) */}
       {!loading && !error && (
-        <div className="absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2">
+        <div className={`absolute top-3 left-3 flex flex-wrap items-start gap-2 ${panel ? 'z-40' : 'z-20'}`}>
           <div className="relative">
             <button className="pill glass hover:bg-white/10" onClick={() => setPanel(panel === 'audio' ? null : 'audio')}>
               <AudioLines className="h-3.5 w-3.5 text-cyan-300" /> Audio
@@ -380,6 +548,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
             {panel === 'audio' && (
               <Menu>
                 {audioTracks.length === 0 && <MenuNote>Single audio track</MenuNote>}
+                <ShareTracksToggle on={shareTracks} onChange={(v) => { setShareTracks(v); saveShareTracks(v) }} />
                 {audioTracks.map((t) => (
                   <MenuItem key={t.id} active={t.active} onClick={() => pickAudio(t.id)}>
                     {t.label}
@@ -394,6 +563,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
             </button>
             {panel === 'subs' && (
               <Menu>
+                <ShareTracksToggle on={shareTracks} onChange={(v) => { setShareTracks(v); saveShareTracks(v) }} />
                 <MenuItem active={![...subTracks, ...externalSubs].some((s) => s.active)} onClick={() => void pickSub(null)}>
                   Off
                 </MenuItem>
@@ -424,6 +594,11 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
               </Menu>
             )}
           </div>
+          {streamedFrom && (
+            <span className="pill glass text-emerald-200" title={`Streaming ${streamedFrom} from the host's device over the encrypted peer-to-peer link — original quality, nothing re-encoded`}>
+              Streaming original
+            </span>
+          )}
           {canFast ? (
             <button
               className="pill glass text-slate-200 hover:bg-white/10"
@@ -457,13 +632,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0]
-              const el = elRef.current
-              if (f && el) {
-                void el.addSubtitleFile(f, f.name.replace(/\.[^.]+$/, '')).then((ok) => {
-                  toast(ok ? `Subtitles loaded: ${f.name}` : `Couldn't read ${f.name}`)
-                  setExternalSubs(el.getSubtitleLangs().map((s) => ({ lang: s.lang, label: s.label, active: s.active })))
-                })
-              }
+              if (f) void addSubFile(f)
               e.target.value = ''
               setPanel(null)
             }}
@@ -471,7 +640,7 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
         </div>
       )}
 
-      {revokedAt !== null && (
+      {revokedAt !== null && file && (
         <FileRevokedOverlay
           fileName={file.name}
           atLabel={formatTime(revokedAt)}
@@ -485,3 +654,4 @@ function MoviStage({ file, title, canFast, whyAdvanced, onFast }: MoviProps) {
     </div>
   )
 }
+

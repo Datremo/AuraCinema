@@ -3,7 +3,7 @@
  *
  * The viewer's <video> plays `/p2p-media/<streamId>`; our Service Worker turns each
  * Range request into a message to this page. Here, a rolling read-ahead cache
- * (~20 s of movie, capped ~24 MB) is filled from the host over the WebRTC data
+ * (~60 s of movie, up to 128 MB on roomy devices) is filled from the host over the WebRTC data
  * channel in 256 KB slices, so a short Wi-Fi / 4G hiccup plays straight out of RAM.
  * Seeking aborts stale prefetches and fetches the new spot first.
  */
@@ -11,7 +11,14 @@ import { P2P_CHUNK_BYTES, type BufferedOffer } from '../p2p/protocol'
 
 const SW_URL = '/p2p-stream-sw.js'
 const RESPONSE_MAX = 1024 * 1024 // bytes handed to the <video> per Range request
-const MAX_INFLIGHT = 8 // parallel 256 KB slices in flight (~2 MB per round trip)
+const MAX_INFLIGHT = 16 // parallel 256 KB slices in flight (~4 MB per round trip): keeps a long link full
+/** Seconds of movie kept ready ahead of the playhead: rides out Wi-Fi dips and the host's upload hiccups. */
+const AHEAD_SEC = 60
+/** RAM for that read-ahead: phones with little memory keep less. */
+const aheadCapBytes = () => {
+  const gb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4
+  return (gb >= 4 ? 128 : gb >= 2 ? 64 : 32) * 1024 * 1024
+}
 const BEHIND_KEEP = 8 // chunks kept behind the playhead for small rewinds
 
 export type FetchChunk = (offset: number, length: number, signal: AbortSignal) => Promise<Uint8Array>
@@ -92,9 +99,9 @@ export class BufferedP2pViewer {
     this.offer = offer
     this.fetchChunk = fetchChunk
     this.lastChunk = Math.max(0, Math.ceil(offer.size / P2P_CHUNK_BYTES) - 1)
-    // ~20 s of movie ahead (from the average bitrate), clamped to 6–20 MB.
+    // ~60 s of movie ahead (from the average bitrate), 16 MB minimum, capped by device memory.
     const bytesPerSec = offer.duration > 0 ? offer.size / offer.duration : 1_000_000
-    const ahead = Math.min(20 * 1024 * 1024, Math.max(6 * 1024 * 1024, bytesPerSec * 20))
+    const ahead = Math.min(aheadCapBytes(), Math.max(16 * 1024 * 1024, bytesPerSec * AHEAD_SEC))
     this.aheadChunks = Math.ceil(ahead / P2P_CHUNK_BYTES)
   }
 
@@ -206,5 +213,61 @@ export class BufferedP2pViewer {
       if (i < this.cursor - BEHIND_KEEP || i > this.cursor + this.aheadChunks + 4) this.cache.delete(i)
     }
     while (this.cache.size > cap) this.cache.delete(this.cache.keys().next().value as number)
+  }
+}
+
+// ───────────── Advanced-engine source ─────────────
+
+/**
+ * Feeds the Advanced engine (movi-player) straight from the host's file over the
+ * encrypted data channel — same read-ahead cache as the <video> path, no Service
+ * Worker. This is what lets a viewer stream files their browser can't play by itself
+ * (HEVC, Dolby / DTS, MKV with built-in subtitles and extra audio languages).
+ * Implements movi-player's SourceAdapter contract.
+ */
+export class P2pMoviSource {
+  private position = 0
+  private closed = false
+  private readonly viewer: BufferedP2pViewer
+
+  constructor(viewer: BufferedP2pViewer) {
+    this.viewer = viewer
+  }
+
+  getSize() {
+    return Promise.resolve(this.viewer.offer.size)
+  }
+
+  async read(offset: number, length: number): Promise<ArrayBuffer> {
+    const size = this.viewer.offer.size
+    const want = Math.max(0, Math.min(length, size - offset))
+    const out = new Uint8Array(want)
+    let got = 0
+    while (got < want && !this.closed) {
+      const r = await this.viewer.readRange(offset + got, offset + want - 1)
+      if (!r || !r.bytes.byteLength) break
+      const take = Math.min(r.bytes.byteLength, want - got)
+      out.set(r.bytes.subarray(0, take), got)
+      got += take
+    }
+    this.position = offset + got
+    return got === want ? out.buffer : out.slice(0, got).buffer
+  }
+
+  seek(offset: number) {
+    this.position = Math.max(0, Math.min(offset, this.viewer.offer.size))
+    return this.position
+  }
+
+  getPosition() {
+    return this.position
+  }
+
+  close() {
+    this.closed = true
+  }
+
+  getKey() {
+    return `aura-p2p:${this.viewer.offer.streamId}`
   }
 }

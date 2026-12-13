@@ -7,7 +7,7 @@ import type { StreamPreset } from '../p2p/protocol'
  *
  * VIDEO — movi-player draws decoded frames on a WebGL canvas (preserveDrawingBuffer),
  *   captured with `MoviElement.captureStream(fps)` (= canvas.captureStream). The
- *   track gets `contentHint = 'motion'`; resolution/bitrate caps are applied on the
+ *   track gets `contentHint = 'detail'`; resolution/bitrate caps are applied on the
  *   RTCRtpSender by the room controller (`applyBroadcastEncoding`).
  *
  * AUDIO — movi-player mixes decoded audio in WebAudio and it is NOT part of the
@@ -164,7 +164,7 @@ export class DirectStreamer {
       next = capture?.call(t.el, fps)?.getVideoTracks()[0] ?? null
     }
     if (!next) return
-    next.contentHint = 'motion'
+    next.contentHint = 'detail' // film: keep the picture sharp; our tiers lower the frame budget when needed
     // A media element's captured track ends when its source is re-opened (self-healing
     // reconnect) — grab the new one so viewers' picture never freezes.
     const captured = next

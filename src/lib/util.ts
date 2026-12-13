@@ -76,6 +76,18 @@ export const langName = (code?: string | null) => {
   }
 }
 
+/**
+ * Track names come from inside the movie file. Download sites stamp their own name or
+ * link there ("ProtonMovies", "www.x.com", "@channel"); show the language instead.
+ */
+const STAMP_RE = /(https?:\/\/|www\.|\.(com|net|org|in|me|to|cc|xyz|io|co|club|site|online|live|pro|vip|lol|mx|is)\b|t\.me\b|telegram|@\w|[a-z]{3,}(movies?|flix|hub|rips?|mkv)\b)/i
+export const isSiteStamp = (text?: string | null) => !!text && STAMP_RE.test(text)
+export const cleanTrackLabel = (label: string | null | undefined, lang: string | null | undefined, fallback: string) => {
+  const l = (label ?? '').trim()
+  if (!l || isSiteStamp(l)) return langName(lang) || fallback
+  return l
+}
+
 /** 1.4 GB · 820 MB · 96 KB */
 export const formatBytes = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB'

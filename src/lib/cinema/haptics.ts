@@ -65,7 +65,9 @@ const iosTick = () => {
 export const haptic = (kind: HapticKind = 'tap') => {
   if (!hapticsEnabled()) return
   try {
-    if (canVibrate()) navigator.vibrate(PATTERNS[kind])
+    // Browsers refuse vibration until the person has tapped the page once (and log an error).
+    const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true
+    if (canVibrate() && active) navigator.vibrate(PATTERNS[kind])
     else if (isIos()) iosTick()
   } catch {
     /* blocked until the first user gesture */
